@@ -7,9 +7,9 @@ This repository holds the `delegate` kit: two skills in `skills/`, and the `dele
 
 ## Design
 
-- Tokens: the terminal roles and glyphs are in `src/delegate/run/output.py` (`ROLES`, `Glyphs`); the docs site tokens are in `docs/stylesheets/delegate.css`. `design/docs/tokens.md` is their spec.
+- Tokens: the terminal roles and glyphs are in `src/delegate/run/output.py` (`PAINT_ROLES`, `Glyphs`); the docs site tokens are in `docs/stylesheets/delegate.css`. `design/docs/tokens.md` is their spec.
 - Components: the terminal views are in `src/delegate/run/` and `src/delegate/cli/`; the docs theme is `overrides/`, `docs/stylesheets/` and `docs/javascripts/`.
 - Copy: the strings are in the code. `design/docs/copy-deck.md` gives each a permanent key, `<area>.<name>` with the name in camelCase, for example `common.lastActivity`.
 - Frame IDs: W<n> a terminal surface, E<n> a terminal state or edge case, D<n> a docs site page. IDs are permanent. `design/docs/screen-map.md` lists each frame.
-- Design system: Delegate
-- Handoff: `design/` holds the last imported Claude Design handoff, outside `docs/` so that the docs site does not publish it. Git keeps the earlier ones.
+- Design system: Delegate Design System (https://claude.ai/artifact/TUTaLuduY6JHbPichrrmzj)
+- Handoff: an imported Claude Design handoff goes to `design/`, outside `docs/` so that the docs site does not publish it, and Git keeps the earlier ones.
