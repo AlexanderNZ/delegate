@@ -65,8 +65,8 @@ invalid_link_anchors = true
 [project.theme]
 language = "en"
 custom_dir = "overrides"
-font.text = "Noto Serif"
-font.code = "Noto Sans Mono"
+# The fonts are self-hosted: docs/stylesheets/delegate.css declares them (no Google Fonts request).
+font = false
 features = [
   "content.code.copy",
   "content.tooltips",
