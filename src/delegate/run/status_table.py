@@ -20,7 +20,9 @@ from . import domain, output, run_state
 from .journal import JournalError, plan_ids, read_new_events
 from .runs import journal_of
 from .state_location import StateLocation
-from .status import chain_verdicts, events_by_ticket, liveness, seconds_between, snapshot_of
+from .status import events_by_ticket, liveness, snapshot_of
+from .status_activity import seconds_between
+from .status_chain import chain_verdicts
 from .status_model import (
     ACCEPTED, BUILT, FAILED, HALTED, PAUSED, PAUSING, PENDING, REJECTED, RUNNING, SKIPPED, ChainSnapshot, ReaderOf, Snapshot,
     TicketSnapshot, format_duration, format_token_counts, format_tokens,

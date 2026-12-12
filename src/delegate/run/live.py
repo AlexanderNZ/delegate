@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import domain, feed_text, output, run_state, status, status_model, status_picker, status_table
+from . import domain, feed_text, output, run_state, status, status_activity, status_model, status_picker, status_table
 from .clock import Clock, utc_now
 from .feed_text import JOIN, SEPARATOR, Span, duration
 from .journal import JournalError, event_time
@@ -139,7 +139,7 @@ class LiveView:
         size: Callable[[], tuple[int, int]], draw: Callable[[list[str]], None], stall_minutes: float | None = None,
     ) -> None:
         self._journal, self._clock, self._size, self._draw = journal, clock, size, draw
-        self._reader_of = status.caching(reader_of)  # a stream that did not change is not parsed again (#183)
+        self._reader_of = status_activity.caching(reader_of)  # a stream that did not change is not parsed again (#183)
         self._idle_limit = int((IDLE_WARNING_MINUTES if stall_minutes is None else stall_minutes) * 60)
         self._events: list[dict[str, object]] = []
         self._feed: list[_Line] = []  # the lines of the group of the ticket that runs now
@@ -307,7 +307,7 @@ class LiveView:
         no reader or the stream cannot be read. A stream that the harness has not opened yet has 0 tokens."""
         if self._reader is None or stream is None:
             return None
-        found = status.read_stream(self._reader, Path(str(stream)), is_live=True)
+        found = status_activity.read_stream(self._reader, Path(str(stream)), is_live=True)
         if found is None:
             return None
         return f"{status_model.format_tokens(found.tokens_new)} new{SEPARATOR}{status_model.format_tokens(found.tokens_cache)} cache"
@@ -354,7 +354,7 @@ class LiveView:
 
     def _result_tokens(self, event: dict[str, object]) -> str | None:
         """The tokens of the agent that a result event ends: the totals of the event, or else the tokens of its stream."""
-        totals = status.journal_totals(event)
+        totals = status_activity.journal_totals(event)
         if totals is not None:
             return status_model.format_token_counts(totals.tokens_new, totals.tokens_cache)
         return self._tokens(event.get("event_stream"))

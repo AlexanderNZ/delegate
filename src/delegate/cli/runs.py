@@ -32,7 +32,7 @@ import shutil
 import sys
 
 from ..adapters.ssh_hosts import SshHostReader
-from ..run import clock, status
+from ..run import clock, status_activity
 from ..run.fleet import EtaMemory, fleet_of
 from ..run.fleet_hosts import HostReads
 from ..run.fleet_model import ViewSettings
@@ -116,7 +116,7 @@ def _watch(settings: MachineSettings, timeline: bool, local: bool) -> int:
     screen, reads, hosts = Screen(sys.stdout), JournalReads(), _host_reads(settings, background=True)
     etas = EtaMemory()
     # One reader of each adapter for all the redraws, so a stream that grew is read from its last place (#352).
-    reader_of = status.caching(stream_reader_of)
+    reader_of = status_activity.caching(stream_reader_of)
     reported: set[str] = set()  # the lines of the journals that cannot be read, so each goes on stderr once
     late: list[str] = []
     first = True

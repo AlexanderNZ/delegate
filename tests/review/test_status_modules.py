@@ -19,7 +19,7 @@ from delegate.run import status
 from ..run_state.journals import journal, started
 
 RUN_DIR = Path(status.__file__).parent
-PARTS = ("status", "status_model", "status_table", "status_picker")
+PARTS = ("status", "status_model", "status_table", "status_picker", "status_activity", "status_chain")
 NOW = datetime(2026, 11, 14, 12, 0, 0, tzinfo=timezone.utc)
 JOURNAL_FILE = Path("/state/runs/20261114T090000Z-test/journal.jsonl")
 

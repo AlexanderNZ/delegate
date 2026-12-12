@@ -15,7 +15,8 @@ from pathlib import Path
 
 from . import output
 from .journal import activity_files, event_time, last_change, plan_ids, read_new_events
-from .status import liveness, newest_blockers, seconds_between, snapshot_of
+from .status import liveness, newest_blockers, snapshot_of
+from .status_activity import seconds_between
 from .status_model import RUNNING, Snapshot
 
 @dataclass(frozen=True)
