@@ -319,6 +319,37 @@ def _chains(
     return list(found.values())
 
 
+def _chain_rows(
+    events: list[dict[str, object]], chain_pass: run_state.ChainPass, plan: list[str], stacks: dict[str, object],
+    activity: StreamReader | None, now: datetime, stopped: bool, run_ended: bool,
+) -> list[ChainSnapshot]:
+    """The chain row of each stack of the current pass of the chain (see `_chains`), after the row of each kept ACCEPT.
+
+    A stack that keeps the ACCEPT of an earlier pass (`run_state.ChainPass.kept`, #379) has the row of that pass: it is
+    accepted, with the verdict, the time and the tokens of that pass. A row of the current pass of the same stack wins.
+    """
+    rows = {
+        row.stack: row
+        for kept in chain_pass.kept
+        for row in _chains(events[kept.start : kept.end], plan, stacks, activity, now, True, False) if row.stack == kept.stack
+    }
+    rows.update((row.stack, row) for row in _chains(events[chain_pass.start :], plan, stacks, activity, now, stopped, run_ended))
+    return list(rows.values())
+
+
+def chain_verdicts(events: list[dict[str, object]], chain_pass: run_state.ChainPass) -> list[dict[str, object]]:
+    """The `verdict` events of the chain that a view shows: the ACCEPT of each kept stack, then the verdicts of the current pass.
+
+    The verdicts of a pass before the current pass do not count (#304), except the verdicts of a stack that keeps its
+    ACCEPT from that pass (`run_state.ChainPass.kept`, #379).
+    """
+    kept = [
+        event for found in chain_pass.kept for event in events[found.start : found.end]
+        if event["event"] == "verdict" and event.get("stack") == found.stack
+    ]
+    return kept + [event for event in events[chain_pass.start :] if event["event"] == "verdict"]
+
+
 def _chain_of(
     ticket: str, group: list[tuple[int, dict[str, object]]], failures: list[int], plan: list[str], stacks: dict[str, object],
     activity: StreamReader | None, now: datetime, stopped: bool, run_ended: bool,
@@ -540,7 +571,7 @@ def snapshot_at(
     to_end = domain.seconds_to_end(durations, units - units_ended, sum(t.elapsed_seconds for t in running) + chain_seconds)
     # A unit that still runs never ends the estimate: the ETA is `-` and not 0 seconds (#196).
     unit_runs = bool(running) or chain_phase is not None
-    chains = _chains(events[folded.chain.start :], plan, stacks, activity, now, stopped, run_ended) if chain else []
+    chains = _chain_rows(events, folded.chain, plan, stacks, activity, now, stopped, run_ended) if chain else []
     state, note = _state(folded.status, live, pause_request, journal.parent.name, folded.unresumable)
     return Snapshot(
         run_id=str(start["run_id"]), state=state, time=now,

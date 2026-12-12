@@ -11,7 +11,8 @@ The run state holds:
   skipped it, and whether an `unskip` made it pending (`TicketState`);
 * the open ticket, or none;
 * the state of the run, and the event that gives it (`RunStatus`);
-* the current pass of the chain verification (`ChainPass`);
+* the current pass of the chain verification (`ChainPass`), with the ACCEPT of each stack that a retry keeps from an
+  earlier pass (`KeptAccept`, #379);
 * whether the run cannot be resumed for good, with its event (`Unresumable`, #358).
 
 The three rules where the folds of the engine and of the views differed before this module are in `_tickets` and `_status`:
@@ -55,6 +56,11 @@ STOP_EVENTS: tuple[str, ...] = tuple(name for name, _ in _STATE_OF_EVENT)
 # (`domain.RETRY_CHAIN_FIXUP`): a pure module imports no other module, and a test checks that the two are equal.
 RETRY_CHAIN_FIXUP: str = "chain-fixup"
 
+# The `phase` of a `retry` that starts the verification of a chain again (`events.RETRY_PHASE_CHAIN`), and the verdict that
+# accepts a stack (`domain.ACCEPT`). A test checks that each value is equal to the value of the other module.
+RETRY_CHAIN: str = "chain"
+ACCEPT: str = "ACCEPT"
+
 
 @dataclass(frozen=True)
 class TicketState:
@@ -97,6 +103,19 @@ class StackPass:
 
 
 @dataclass(frozen=True)
+class KeptAccept:
+    """The ACCEPT of a stack that an earlier pass of the chain verification gave, and that the current pass keeps (#378, #379).
+
+    `events[start:end]` are the events of the pass that holds the ACCEPT: `start` is the first event of that pass, and
+    `end` is the position of the `retry` that ended it.
+    """
+
+    stack: str
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
 class ChainPass:
     """The current pass of the chain verification of an `economy` run.
 
@@ -104,11 +123,25 @@ class ChainPass:
     pass (`starts_chain_verification`), or 0 when none does. `stacks` holds each stack that has a `verdict` or a
     `fixup-start` in the pass, in the order of its first such event. `advanced` is True when the pass has a
     `run-branch-advance`.
+
+    `kept` holds each stack that keeps the ACCEPT of an earlier pass, oldest pass first (see `KeptAccept`). A `retry` at
+    the phase `chain` of a ticket that is not at the tip of the chain starts a pass on the same tip: the verification of
+    the chain failed a stack after the stack of the tip, which it accepted (#378). The ticket is not at the tip when a
+    ticket after it in the plan is built before the retry: the tip of the chain is then that ticket (see
+    `retry._chain_retry_plan`). Each stack with an ACCEPT that stands at the retry, and with no verdict in the new pass,
+    keeps that ACCEPT. A plan change, a retry of the tip, and a retry at another phase keep no ACCEPT.
     """
 
     start: int
     stacks: tuple[StackPass, ...]
     advanced: bool
+    kept: tuple[KeptAccept, ...] = ()
+
+    @property
+    def standing(self) -> frozenset[str]:
+        """The stacks whose ACCEPT still stands: the newest verdict of the stack in the pass is ACCEPT, or the stack keeps one."""
+        accepted = {stack_pass.stack for stack_pass in self.stacks if stack_pass.verdicts and stack_pass.verdicts[-1] == ACCEPT}
+        return frozenset(accepted | {kept.stack for kept in self.kept})
 
 
 # The events that end a run for good: no resume goes on with it, also not with `--retry` or a plan change.
@@ -288,4 +321,26 @@ def _chain(events: Sequence[Mapping[str, object]]) -> ChainPass:
                 verdicts[stack].append(str(event["verdict"]))
             else:
                 fixups[stack].append(event)
-    return ChainPass(start, tuple(StackPass(s, tuple(verdicts[s]), tuple(fixups[s])) for s in verdicts), advanced)
+    stacks = tuple(StackPass(s, tuple(verdicts[s]), tuple(fixups[s])) for s in verdicts)
+    return ChainPass(start, stacks, advanced, _kept(events, start, stacks))
+
+
+def _kept(events: Sequence[Mapping[str, object]], start: int, stacks: tuple[StackPass, ...]) -> tuple[KeptAccept, ...]:
+    """The ACCEPT of each stack that the pass that starts at `start` keeps from the pass before it (see `ChainPass.kept`)."""
+    opened = events[start - 1] if start else None
+    if opened is None or opened["event"] != "retry" or opened.get("phase") != RETRY_CHAIN:
+        return ()
+    before = events[: start - 1]
+    tickets, _ = _tickets(before)
+    plan = [ticket.id for ticket in tickets]
+    retried = str(opened.get("ticket"))
+    later = plan[plan.index(retried) + 1 :] if retried in plan else []
+    if not any(ticket.outcome == BUILT for ticket in tickets if ticket.id in later):
+        return ()  # the retry names the tip of the chain
+    earlier = _chain(before)
+    verified = {stack_pass.stack for stack_pass in stacks if stack_pass.verdicts}
+    accepted = [
+        KeptAccept(stack_pass.stack, earlier.start, start - 1)
+        for stack_pass in earlier.stacks if stack_pass.verdicts and stack_pass.verdicts[-1] == ACCEPT
+    ]
+    return tuple(kept for kept in (*earlier.kept, *accepted) if kept.stack not in verified)

@@ -28,6 +28,8 @@ The run state has one rule for each difference above:
 2. An `unskip` makes the ticket pending.
 3. A `run-end` ends the run when no `resume` comes after it. The old rule of the engine and this rule disagree on one journal that the engine writes: a retry of a run that ended, which then pauses, halts or crashes before a plan change. The old rule read that run as ended and refused a plain resume. This rule reads it as stopped, so a plain resume goes on with it, as the note of the pause says.
 
+The current pass of the chain verification also holds the ACCEPTs that it keeps from the pass before it (#379). A `retry` starts a new pass, and the verdicts of the pass before it do not count, with one exception. A `retry` at the phase `chain` of a ticket that is not at the tip of the chain carries each ACCEPT that still stands into the new pass (#378): the verification of the chain accepted the stack of the tip, and then failed a stack after it, for example in the order A, B, A. The retried ticket is not at the tip when a ticket after it in the plan is built before the retry. Each stack with an ACCEPT that stands at the retry, and with no verdict in the new pass, keeps that ACCEPT, and the run state names the pass that holds it. A plan change, a retry of the tip, and a retry at another phase keep no ACCEPT. The engine skips the verification of a stack that keeps its ACCEPT, and `delegate status` and `delegate watch` show its chain row as accepted, from the same rule.
+
 The facts that are not in the journal stay outside the run state: the lock of a live process, a pause request, the event streams, and the clock. A caller adds them to the run state. `snapshot_at` does it already for the first two and for the clock.
 
 ## Rejected alternatives

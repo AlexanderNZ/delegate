@@ -6,11 +6,16 @@ the tip ticket c stays built. The retry of b goes on with the verification of th
 `docs` runs its gates and a fresh verifier on the same tip, and the run branch moves to the tip. When the tip ticket is
 in `docs` too, the verification fails it, and only the retry of the tip goes on, as before.
 
+`delegate status` follows the same rule (#379): after the retry of b, the chain row of `python` shows the ACCEPT that
+it keeps, and the verifier brief of `docs` names a commit of the coordinator on the branch of the tip.
+
 Each case calls `delegate.main` against a real temporary git repository, with the scripted adapter in the place of the
 harness.
 """
 
 import json
+
+from delegate.cli import delegate
 
 from .support import (
     HEAD, commit_head, event_names, git, journal_path, make_repo, read_journal, read_journal_file, resume_main, run_main, state_dir,
@@ -150,7 +155,7 @@ def test_a_retry_of_the_failed_docs_ticket_is_refused_when_a_docs_fix_up_on_the_
 
 def test_a_retry_of_the_failed_docs_ticket_with_a_coordinator_commit_on_the_tip_branch_moves_the_run_branch_to_it(
     tmp_path, capsys, scripted
-):
+):  # and the brief of the docs verifier names the commit (#379)
     # The docs gate is red until LICENSE holds the render. The fix-up specialist reports partial: only the coordinator renders.
     scripted.fixup_files = {}
     scripted.fixup_report_text = lambda request, head: json.dumps(
@@ -175,7 +180,10 @@ def test_a_retry_of_the_failed_docs_ticket_with_a_coordinator_commit_on_the_tip_
         "ticket": "b", "phase": "chain", "coordinator_commit": render, "coordinator_paths": ["LICENSE"],
     }
     assert [(e["phase"], e["commit"], e["green"]) for e in retried if e["event"] == "gate-result"] == [("chain", render, True)]
-    assert [call.agent for call in scripted.verifier_calls] == ["docs-verifier"]
+    (verifier,) = scripted.verifier_calls
+    assert verifier.agent == "docs-verifier"
+    named = section(verifier.prompt, COORDINATOR_SECTION)
+    assert f"`{render}`" in named and "`LICENSE`" in named
     assert git(repo, "rev-parse", "run/demo").strip() == render
     assert {"a.txt", "b.txt", "c.txt", "LICENSE"} <= set(tree(repo, "run/demo"))
     assert (events[-1]["result"], sorted(events[-1]["built"])) == ("built", ["a", "b", "c"])
@@ -230,3 +238,62 @@ def test_a_coordinator_commit_does_not_hide_an_earlier_commit_on_the_tip_branch_
         repo, capsys, run_id, scripted, "b", "ticket 'b'", "hotspot finding: LICENSE", f"coordinator commit {render}",
         flags=("--coordinator-commit", render),
     )
+
+
+COORDINATOR_SECTION = "## Commit of the coordinator"
+
+
+def section(prompt: str, heading: str) -> str:
+    """The text of the section `heading` of a brief, to the next heading of the same level."""
+    assert heading in prompt, prompt
+    return prompt.split(heading, 1)[1].split("\n## ", 1)[0]
+
+
+def status_of(repo, capsys) -> tuple[dict, list[str]]:
+    """The JSON snapshot and the lines of the report of `delegate status` for the newest run."""
+    reports = []
+    for extra in (["--json"], []):
+        code = delegate.main(["status", "--repo", str(repo), *extra])
+        captured = capsys.readouterr()
+        assert (code, captured.err) == (0, ""), captured.err
+        reports.append(captured.out)
+    return json.loads(reports[0]), reports[1].splitlines()
+
+
+def chain_rows(snap: dict) -> list[tuple[str, str, str | None]]:
+    return [(chain["stack"], chain["state"], chain["verdict"]) for chain in snap["chains"]]
+
+
+def ticket_verdicts(lines: list[str]) -> dict[str, str | None]:
+    """The verdict cell of each ticket row (a, b, c) of the status table, or None when the row has no ACCEPT and no REJECT."""
+    rows = {line.split()[2]: line for line in lines if line.split()[:1] in (["1"], ["2"], ["3"])}
+    return {t: next((v for v in ("ACCEPT", "REJECT") if v in row.split()), None) for t, row in rows.items()}
+
+
+def test_after_the_retry_of_the_failed_docs_ticket_status_shows_the_chain_of_python_accepted_with_the_accept_it_keeps(
+    tmp_path, capsys, scripted
+):
+    repo, run_id, _ = docs_red_once(tmp_path, capsys, scripted)
+    code, out, err = resume_main(repo, capsys, run_id, "--retry", "b")
+    assert (code, err) == (0, ""), err
+
+    snap, lines = status_of(repo, capsys)
+
+    assert sorted(chain_rows(snap)) == [("docs", "accepted", "ACCEPT"), ("python", "accepted", "ACCEPT")]
+    (python_row,) = [line for line in lines if "python" in line and "run/demo" not in line]
+    assert "accepted" in python_row and "ACCEPT" in python_row
+    assert ticket_verdicts(lines) == {"a": "ACCEPT", "b": "ACCEPT", "c": "ACCEPT"}
+
+
+def test_after_the_retry_of_the_tip_in_the_failed_stack_status_shows_the_chain_of_the_new_pass_only(tmp_path, capsys, scripted):
+    repo, run_id, _ = docs_red_once(tmp_path, capsys, scripted, tip_stack="docs")
+    code, out, err = resume_main(repo, capsys, run_id, "--retry", "c")
+    assert (code, err) == (0, ""), err
+    # The retry of the tip keeps no ACCEPT: python runs a fresh verifier in the new pass.
+    assert [call.agent for call in scripted.verifier_calls] == ["python-verifier", "docs-verifier"]
+    retried = after_retry(read_journal_file(repo, run_id))
+
+    snap, _ = status_of(repo, capsys)
+
+    assert sorted(chain_rows(snap)) == [("docs", "accepted", "ACCEPT"), ("python", "accepted", "ACCEPT")]
+    assert sorted((e["stack"], e["verdict"]) for e in retried if e["event"] == "verdict") == [("docs", "ACCEPT"), ("python", "ACCEPT")]

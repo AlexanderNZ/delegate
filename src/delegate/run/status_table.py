@@ -20,7 +20,7 @@ from . import domain, output, run_state
 from .journal import JournalError, plan_ids, read_new_events
 from .runs import journal_of
 from .state_location import StateLocation
-from .status import events_by_ticket, liveness, seconds_between, snapshot_of
+from .status import chain_verdicts, events_by_ticket, liveness, seconds_between, snapshot_of
 from .status_model import (
     ACCEPTED, BUILT, FAILED, HALTED, PAUSED, PAUSING, PENDING, REJECTED, RUNNING, SKIPPED, ChainSnapshot, ReaderOf, Snapshot,
     TicketSnapshot, format_duration, format_token_counts, format_tokens,
@@ -74,12 +74,12 @@ def render(events: list[dict[str, object]], journal: Path, snap: Snapshot) -> li
     ]
     states = {t.id: t.state for t in snap.tickets}
     # An `economy` run reads the verdicts of the current pass of the chain, as the engine does (#304): a retry that
-    # started the verification again leaves the verdict of the first pass out.
-    verdict_events = events[run_state.fold(events).chain.start :] if domain.chain_units(str(start["mode"])) else events
+    # started the verification again leaves the verdict of the first pass out, except the ACCEPT that a stack keeps (#379).
+    economy = domain.chain_units(str(start["mode"]))
+    verdicts_of_run = chain_verdicts(events, run_state.fold(events).chain) if economy else [e for e in events if e["event"] == "verdict"]
     facts: dict[str, dict[str, str]] = {}
     plan = plan_ids(events)
     owns = events_by_ticket(events, plan)
-    verdicts_of_run = [e for e in verdict_events if e["event"] == "verdict"]
     for ticket in plan:
         own = owns[ticket]
         # The verdict of a chain (`economy` mode) covers each ticket in its `tickets` field, not only the ticket it names.

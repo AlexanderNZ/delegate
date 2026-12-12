@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from delegate.run import domain, run_state
+from delegate.run.events import RETRY_PHASE_CHAIN
 
 from .journals import built, ev, journal, plan_change, started
 
@@ -180,6 +181,11 @@ def test_starts_chain_verification_is_true_for_a_plan_change_and_a_retry_except_
 
 def test_the_phase_of_a_retry_at_the_chain_fixup_is_the_phase_that_the_domain_module_names():
     assert run_state.RETRY_CHAIN_FIXUP == domain.RETRY_CHAIN_FIXUP
+
+
+def test_the_phase_of_a_retry_at_the_chain_and_the_accept_verdict_are_the_values_that_the_engine_writes():
+    assert run_state.RETRY_CHAIN == RETRY_PHASE_CHAIN
+    assert run_state.ACCEPT == domain.ACCEPT
 
 
 def test_run_end_is_the_run_end_event_of_a_run_that_ended_and_none_when_a_resume_follows_it_or_the_run_is_paused():

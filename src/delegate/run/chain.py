@@ -21,7 +21,7 @@ from . import domain, run_state, step_scans
 from .brief import ChainSegment, GateLogCopy, green_gates_text
 from .context import RunContext
 from .errors import Rejected, StepFailed
-from .events import GATE_PHASE_CHAIN, RETRY_PHASE_CHAIN, RETRY_PHASE_CHAIN_FIXUP, ROLE_FIXUP, TRIGGER_GATES_RED, TRIGGER_REJECT
+from .events import GATE_PHASE_CHAIN, RETRY_PHASE_CHAIN_FIXUP, ROLE_FIXUP, TRIGGER_GATES_RED, TRIGGER_REJECT
 from .journal import Journal
 from .reports import VerifierReport, map_findings
 from .vcs_access import branch_tip
@@ -68,23 +68,6 @@ def chain_redo(events: list[dict[str, object]], ticket: str, stack: str) -> Chai
         int(stop["round"]), str(stop["rejected_commit"]), Path(str(stop["findings_file"])).read_text(),  # type: ignore[call-overload]
         stop["trigger"] == TRIGGER_GATES_RED, rejected, findings,
     )
-
-
-def standing_accepts(events: Sequence[Mapping[str, object]], tip: str) -> set[str]:
-    """The stacks whose ACCEPT still stands in the current pass of the verification of the chain (#378).
-
-    A stack has one when its newest verdict of the pass is ACCEPT. A `retry` at the phase `chain` of a ticket that is not
-    `tip`, the ticket at the tip of the chain, starts a pass on the same tip: the verification of the chain failed a stack
-    after the stack of the tip, which it accepted (see `retry._chain_retry_plan`). Each stack with no verdict in that pass
-    then keeps the ACCEPT that stood before the retry. A plan change, and a retry of the tip, keep no ACCEPT.
-    """
-    chain_pass = run_state.fold(events).chain
-    verified = {stack_pass.stack: stack_pass.verdicts for stack_pass in chain_pass.stacks if stack_pass.verdicts}
-    standing = {stack for stack, verdicts in verified.items() if domain.is_accepted(verdicts[-1])}
-    opened = events[chain_pass.start - 1] if chain_pass.start else None
-    if opened is not None and opened["event"] == "retry" and opened.get("phase") == RETRY_PHASE_CHAIN and opened.get("ticket") != tip:
-        standing |= standing_accepts(events[: chain_pass.start - 1], tip) - verified.keys()
-    return standing
 
 
 def chain_text(tickets: list[Ticket]) -> str:
@@ -195,8 +178,8 @@ class ChainRun:
     of the run before it does not count, and the tickets that it accepted are
     not verified again. A ticket that a plan change added after the chain
     verification gets its own gates and verifier. A retry of a ticket that is not at the tip of the chain (#378) is the
-    exception: each stack keeps the ACCEPT that still stands (see `standing_accepts`), and only the stacks that failed
-    run their gates and a verifier again.
+    exception: each stack keeps the ACCEPT that still stands (see `run_state.ChainPass.kept`), and only the stacks that
+    failed run their gates and a verifier again.
     """
 
     def __init__(
@@ -273,7 +256,7 @@ class ChainRun:
             return []  # a resume after the run branch moved: nothing is left to verify
         stack_passes = {stack_pass.stack: stack_pass for stack_pass in chain_pass.stacks}
         tip_ticket = self.chain[-1]
-        standing = standing_accepts(every_event, tip_ticket.id)
+        standing = chain_pass.standing
         self.steps.check_verifier_stop(self.journal, self.run.vcs, self.run.worktree(tip_ticket.id), tip_ticket.id, events)
         segments = self._segments(every_event, events)
         # The chain tip before the first fix-up of any stack. The fix-ups from here to the start of a stack are the

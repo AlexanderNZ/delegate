@@ -2602,18 +2602,20 @@ def _verify_round(
 def _coordinator_of_step(step: _Step) -> list[tuple[str, tuple[str, ...]]]:
     """Each commit of the coordinator, with its paths, that the branch of the step holds and the run branch does not (#225).
 
-    The commits are those of the ticket whose branch the step verifies: the ticket of the step, or for a chain the
-    ticket at the tip of the chain. A chain step of a stack that does not hold that ticket names none.
+    The commits are those that a `retry` of a ticket of the step records: the ticket of the step, or for a chain each
+    ticket of the stack of the step. The commit of a retry of the ticket at the tip of the chain is on the branch of the
+    tip, and so is the commit of a retry of a ticket of a stack after the stack of the tip, which the verification of the
+    chain failed (#378, #379). So the verifier of the stack whose ticket the retry names sees the commit.
     """
-    owner = step.anchor or step.ticket
-    if step.segments is not None and owner.id not in {segment.ticket for segment in step.segments}:
-        return []
-    own = step_scans.step_events(step.journal.events, owner.id)
+    owners = [step.ticket.id] if step.segments is None else [segment.ticket for segment in step.segments]
     branch, run_branch = f"refs/heads/{step.branch}", f"refs/heads/{step.run.workflow.run_branch}"
-    return [
-        (commit, paths) for commit, paths in coordinator_commits(step.run.vcs, step.run.repo, own)
-        if holds_commit(step.run.vcs, step.run.repo, commit, branch) and not holds_commit(step.run.vcs, step.run.repo, commit, run_branch)
-    ]
+    found: dict[str, tuple[str, ...]] = {}
+    for owner in owners:
+        own = step_scans.step_events(step.journal.events, owner)
+        for commit, paths in coordinator_commits(step.run.vcs, step.run.repo, own):
+            if holds_commit(step.run.vcs, step.run.repo, commit, branch) and not holds_commit(step.run.vcs, step.run.repo, commit, run_branch):
+                found.setdefault(commit, paths)
+    return list(found.items())
 
 
 def _advance_run_branch(step: _Step, verified: str) -> str | None:

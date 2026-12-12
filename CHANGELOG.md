@@ -10,6 +10,10 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 - `fixup-no-commit` has a line of its own in the feed of `delegate watch`: `fix-up round <n> made no commit` (#380). Before, the feed showed the name of the event. In the chain verification of `economy` mode, the event now also carries `stack` and `tickets`, as `fixup-start` does, and its line names the stack as the line of `fixup-start` does. The brief of a fix-up round that red gates started now tells the specialist that a cause outside the code, for example a dependency that is not installed, needs no commit: the specialist removes the cause, makes no commit, and gives the cause in the `summary` of its report, and the engine then runs the gates again. The brief of a fix-up round that a REJECT started does not change. See `docs/reference/run.md`.
 
+### Fixed
+
+- `economy` mode: `delegate status`, `delegate watch` and the verifier brief now follow a retry that keeps the ACCEPT of a stack (#379). In the order A, B, A, after `--retry <B ticket>` (#378), the chain row of stack A was missing, and the tickets of A showed no verdict, although A kept its ACCEPT. Now the chain row of A shows `accepted`, with the verdict, the time and the tokens of the pass that accepted it, and the `verdict` column shows ACCEPT for its tickets. With `--coordinator-commit`, the brief of the verifier of B did not name the commit in the section "Commit of the coordinator", because the engine read only the commits of the tip ticket. Now each verifier of a chain names the commits of the coordinator that a retry of a ticket of its stack recorded. The run state (ADR 0009) holds the rule of the kept ACCEPTs, and the engine and the views read it from there. See `docs/reference/status-and-watch.md` and `docs/reference/run.md`.
+
 ## [1.22.1] - 2026-12-12
 
 ### Changed

@@ -18,7 +18,6 @@ from pathlib import Path
 
 from ..ports.vcs import VcsError, VersionControl
 from . import domain, run_state, step_scans
-from .chain import standing_accepts
 from .context import ResumeRequest
 from .errors import EngineError
 from .events import (
@@ -356,7 +355,7 @@ def _chain_retry_plan(
     stack after it, for example in the order A, B, A (#378). The tip then stays built, and a retry of it is refused. The
     retry of the last ticket in the plan that the verification of the chain failed goes on instead (see
     `_accepted_tip_retry`). The plan names the tip in `tip`. Each stack keeps the ACCEPT that still stands (see
-    `chain.standing_accepts`), and each stack that failed runs its gates and a fresh verifier on the tip. A commit of the
+    `run_state.ChainPass.kept`), and each stack that failed runs its gates and a fresh verifier on the tip. A commit of the
     coordinator goes on the branch of the tip, as for a retry of the tip.
 
     Raise EngineError when a ticket after `ticket_id` in the plan is in the chain, and name the ticket whose retry goes
@@ -396,7 +395,7 @@ def _accepted_tip_retry(workflow: Workflow, progress: Progress) -> str | None:
     """The ticket whose retry goes on with the verification of a chain whose tip ticket is built (#378), or None.
 
     The verification of the chain failed a stack, and the ticket at the tip of the chain is built, because its stack has
-    an ACCEPT that still stands (see `chain.standing_accepts`). The ticket is the last ticket in the plan that the
+    an ACCEPT that still stands (see `run_state.ChainPass.standing`). The ticket is the last ticket in the plan that the
     verification of the chain failed, so the retry hints name the chain once. In each other state, also in `assure`
     mode and when the verification of the chain failed the tip, return None.
     """
@@ -410,7 +409,7 @@ def _accepted_tip_retry(workflow: Workflow, progress: Progress) -> str | None:
     chain = [ticket for ticket in order if ticket.id in failed or ticket.id in progress.built]
     if not failed or chain[-1].id not in progress.built:
         return None
-    return failed[-1] if chain[-1].stack in standing_accepts(progress.events, chain[-1].id) else None
+    return failed[-1] if chain[-1].stack in run_state.fold(progress.events).chain.standing else None
 
 
 def _tip_work_end(events: Sequence[dict[str, object]], tip: str) -> str:
