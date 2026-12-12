@@ -63,12 +63,12 @@ def retry_lines(out: str) -> list[str]:
     return [line for line in out.splitlines() if line.startswith("retry with ")]
 
 
-def refused(repo, capsys, run_id, scripted, ticket_id, *words):
-    """Retry `ticket_id` and check that the command exits 1, names the words, and changes nothing. Return stderr."""
+def refused(repo, capsys, run_id, scripted, ticket_id, *words, flags=()):
+    """Retry `ticket_id` with `flags`, and check that the command exits 1, names the words, and changes nothing. Return stderr."""
     before = journal_path(repo, run_id).read_bytes()
     tips = git(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
 
-    code, out, err = resume_main(repo, capsys, run_id, "--retry", ticket_id)
+    code, out, err = resume_main(repo, capsys, run_id, "--retry", ticket_id, *flags)
 
     assert code == 1 and "Traceback" not in err
     assert all(word in err for word in words), err
@@ -191,3 +191,42 @@ def test_when_the_tip_ticket_is_in_the_failed_stack_only_the_retry_of_the_tip_go
     short = run_id.rsplit("-", 1)[-1]
     assert retry_lines(out) == [f"retry with delegate run --resume {short} --retry c"]
     refused(repo, capsys, run_id, scripted, "b", "ticket 'b'", "ticket 'c' is at the tip of the chain", "--retry c")
+
+
+def docs_verifier_gives_no_report(tmp_path, capsys, scripted):
+    """Run `docs_chain` with green gates, where the docs verifier writes no valid report: b fails with no chain fix-up.
+
+    Then commit a change of the hotspot LICENSE on the branch of the tip ticket c, after the step of c. Return the
+    repository, the run id and the worktree of c.
+    """
+    scripted.verifier_report_text = lambda request: "not a report" if request.agent == "docs-verifier" else None
+    repo, run_id, _ = docs_chain(tmp_path, capsys, docs_gate="true")
+    first = read_journal_file(repo, run_id)
+    assert first[-1]["failed"] == ["b"] and "fixup-start" not in event_names(first)
+    worktree = state_dir(repo) / "worktrees" / run_id / "c"
+    (worktree / "LICENSE").write_text("changed on the branch of the tip\n")
+    git(worktree, "add", "-A")
+    commit_head(worktree, "-m", "change LICENSE on the branch of the tip")
+    scripted.verifier_report_text = None
+    healthy(scripted, "ACCEPT")
+    return repo, run_id, worktree
+
+
+def test_a_retry_of_the_failed_docs_ticket_is_refused_when_a_commit_on_the_tip_branch_after_the_tip_step_changes_a_hotspot(
+    tmp_path, capsys, scripted
+):
+    repo, run_id, _ = docs_verifier_gives_no_report(tmp_path, capsys, scripted)
+
+    refused(repo, capsys, run_id, scripted, "b", "ticket 'b'", "hotspot finding: LICENSE")
+
+
+def test_a_coordinator_commit_does_not_hide_an_earlier_commit_on_the_tip_branch_that_changes_a_hotspot(tmp_path, capsys, scripted):
+    repo, run_id, worktree = docs_verifier_gives_no_report(tmp_path, capsys, scripted)
+    (worktree / "LICENSE").write_text("rendered\n")
+    git(worktree, "add", "-A")
+    render = commit_head(worktree, "-m", "chore: render LICENSE")[0]
+
+    refused(
+        repo, capsys, run_id, scripted, "b", "ticket 'b'", "hotspot finding: LICENSE", f"coordinator commit {render}",
+        flags=("--coordinator-commit", render),
+    )

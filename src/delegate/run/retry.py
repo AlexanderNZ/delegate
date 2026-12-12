@@ -22,7 +22,7 @@ from .chain import standing_accepts
 from .context import ResumeRequest
 from .errors import EngineError
 from .events import (
-    ROLE_FIXUP, ROLE_SPECIALIST,
+    GATE_PHASE_CHAIN, ROLE_FIXUP, ROLE_SPECIALIST,
     RETRY_PHASE_SPECIALIST, RETRY_PHASE_GATES, RETRY_PHASE_VERIFIER, RETRY_PHASE_SCOPED_VERIFIER, RETRY_PHASE_FIXUP,
     RETRY_PHASE_CHAIN_FIXUP, RETRY_PHASE_CHAIN,
 )
@@ -83,12 +83,12 @@ class RetryPlan:
 class ChainTip:
     """The ticket at the tip of a chain whose verification failed, when the retry of another ticket goes on with the chain (#378).
 
-    `fixups_from` is the commit from which the fix-up commits of the chain on the branch of `ticket` start: the tip of
-    the work of the step of `ticket`. It is None when the verification of the chain made no fix-up after that step.
+    `work_end` is the commit at the end of the work of the step of `ticket` (see `_tip_work_end`). Each commit on the
+    branch of `ticket` after it is not work of that step: a fix-up of the chain, or any other commit.
     """
 
     ticket: str
-    fixups_from: str | None
+    work_end: str
 
 
 @dataclass(frozen=True)
@@ -382,7 +382,7 @@ def _chain_retry_plan(
             raise EngineError(
                 f"{refused}: ticket {chain[-1]!r} at the tip of the chain is built; {where}retry the chain with --retry {goes_on}"
             )
-        tip = ChainTip(chain[-1], _fixups_from(progress.events, chain[-1]))
+        tip = ChainTip(chain[-1], _tip_work_end(progress.events, chain[-1]))
     stopped = next((other for other in revive if _chain_stop(tuple(step_scans.step_events(progress.events, other))) is not None), None)
     if stopped is not None and not coordinator:
         raise EngineError(
@@ -413,15 +413,26 @@ def _accepted_tip_retry(workflow: Workflow, progress: Progress) -> str | None:
     return failed[-1] if chain[-1].stack in standing_accepts(progress.events, chain[-1].id) else None
 
 
-def _fixups_from(events: Sequence[dict[str, object]], tip: str) -> str | None:
-    """The commit from which the fix-ups of the chain start on the branch of `tip`, or None when the chain made none (#378).
+def _tip_work_end(events: Sequence[dict[str, object]], tip: str) -> str:
+    """The commit at the end of the work of the step of `tip`, the ticket at the tip of the chain (#378).
 
-    It is the commit of the first chain `fixup-start` after the newest `step-start` of `tip`: each fix-up of the chain
-    is a commit on the tip of the chain, after the work of the step of `tip`.
+    It is the first commit that the verification of the chain recorded after the newest `step-start` of `tip`: the
+    commit of a chain gate (`gate-result`, `gate-skip`), of a chain verifier (`verify-start`), or the commit that a
+    chain fix-up starts from (`fixup-start`, `agents-changed`). The verification records it before it changes the tip.
+    When the journal holds no such event, it is the start of the work of the step (see `_step_since`), so that the
+    hotspot check counts each commit of the step of `tip` too.
     """
+    own = step_scans.step_events(events, tip)
     starts = [index for index, e in enumerate(events) if e["event"] == "step-start" and e.get("ticket") == tip]
-    fixups = [e for e in events[starts[-1] if starts else 0 :] if e["event"] == "fixup-start" and "stack" in e]
-    return str(fixups[0]["rejected_commit"]) if fixups else None
+    for event in events[starts[-1] if starts else 0 :]:
+        kind = event["event"]
+        if kind in ("gate-result", "gate-skip") and event.get("phase") == GATE_PHASE_CHAIN:
+            return str(event["commit"])
+        if kind == "verify-start" and "stack" in event:
+            return str(event["commit"])
+        if kind in ("fixup-start", "agents-changed") and "stack" in event and event.get("rejected_commit"):
+            return str(event["rejected_commit"])
+    return _step_since(own)
 
 
 def _step_since(prior: Sequence[dict[str, object]]) -> str:
@@ -490,8 +501,9 @@ def check_chain_hotspots(
     of the step recorded (see `coordinator_commits`). Raise EngineError, which names each match.
 
     When the plan names a built tip ticket (`tip`, #378), the commits are those of the branch of the ticket after the start
-    of the work of the step, and the fix-up commits of the chain on the branch of the tip. The commits of the tip ticket
-    are not counted: its own step checked them against the hotspots of its stack.
+    of the work of the step, and each commit on the branch of the tip after the end of the work of the step of the tip
+    (`ChainTip.work_end`), to the tip: the fix-up commits of the chain, and any other commit. The commits of the step of
+    the tip are not counted: that step checked them against the hotspots of its stack.
     """
     ticket = next(ticket for ticket in workflow.tickets if ticket.id == plan.ticket)
     since = _step_since(plan.prior)
@@ -499,10 +511,10 @@ def check_chain_hotspots(
         excluded = {commit for commit, _ in coordinator_commits(vcs, repo, plan.prior)} | ({coordinator} if coordinator else set())
         own = coordinator if plan.tip is None and coordinator else branch_tip(vcs, repo, ticket_branch(workflow, ticket))
         paths = set(paths_without(vcs, repo, since, own, True, excluded))
-        if plan.tip is not None and plan.tip.fixups_from is not None:
+        if plan.tip is not None:
             owner = next(t for t in workflow.tickets if t.id == plan.tip.ticket)
             tip = coordinator or branch_tip(vcs, repo, ticket_branch(workflow, owner))
-            paths.update(paths_without(vcs, repo, plan.tip.fixups_from, tip, True, excluded))
+            paths.update(paths_without(vcs, repo, plan.tip.work_end, tip, True, excluded))
         matches = hotspot_matches(sorted(paths), workflow.stacks[ticket.stack].all_hotspots(config_paths))
     if not matches:
         return
