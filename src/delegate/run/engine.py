@@ -2237,7 +2237,6 @@ def _fixup_round(step: _Step, round_number: int, rejected: str, findings: list[s
     gates, so the brief holds their green output.
     """
     findings_text = _run_fixup(step, round_number, rejected, _findings_text(findings), fields={"trigger": TRIGGER_REJECT})
-    _checked_fixup_brief(step, round_number, rejected, findings_text)
     return _fixup_gates(step, round_number), findings_text
 
 
@@ -2263,12 +2262,18 @@ def _engine_gates_text(step: _Step, commit: str) -> str | None:
 def _run_fixup(
     step: _Step, round_number: int, rejected: str, findings: str, red_gates: bool = False, fields: dict[str, object] | None = None
 ) -> str:
-    """Write the findings to a file, and run the fix-up specialist in the worktree of the step. Return the findings text.
+    """Write the findings to a file, run the fix-up specialist in the worktree of the step, and check its work. Return the findings text.
 
     `findings` are the findings of a REJECT, or with `red_gates` the output of
     the gates that were red on `rejected`. `fields` go in the `fixup-start`
     event too. Raise `StepFailed` when the fix-up specialist does not end with
     a valid report that says committed.
+
+    The fix-up of a REJECT must be a new commit on top of `rejected` (see `_checked_fixup_brief`). The cause of red
+    gates can be outside the code, for example a dependency that is not installed, so the fix-up of red gates can end
+    with no commit (#377). The journal then records `fixup-no-commit`, and the caller runs the gates again on
+    `rejected`. The round counts against the limit as each other round does. A fix-up that leaves a change that is
+    not committed fails the step, and no gate runs.
     """
     ticket = step.ticket
     tier, model = _specialist_model(step.run.roles, step.run.workflow, ticket)
@@ -2322,13 +2327,18 @@ def _run_fixup(
     unfinished = domain.unfinished_reason(report.status, report.blocked_reason, "the fix-up specialist")
     if unfinished:
         raise StepFailed(unfinished)
-    # The gates run next, and a gate runs in the worktree as it is (#176). A fix-up with no new commit is refused
-    # by the brief generator (see `_checked_fixup_brief`), with a message of its own.
+    # The gates run next, and a gate runs in the worktree as it is (#176). After a REJECT, a fix-up with no new commit
+    # is refused by the brief generator (see `_checked_fixup_brief`), with a message of its own. After red gates, the
+    # gates run again on the same commit, so the tree must hold no change that is not committed then too (#377).
     state = worktree_state(step.run.vcs, step.worktree)
     step.known_tree.give(state.head)
     uncommitted = [change.path for change in state.changes if change.path not in leftovers]
-    if uncommitted and state.head != rejected:
+    if uncommitted and (red_gates or state.head != rejected):
         raise StepFailed(_uncommitted_reason(uncommitted) + f"; no gate ran (after the fix-up of round {round_number})")
+    if red_gates and state.head == rejected and branch_tip(step.run.vcs, step.run.repo, step.branch) == rejected:
+        step.journal.append("fixup-no-commit", ticket=ticket.id, round=round_number, commit=rejected)
+        return findings_text
+    _checked_fixup_brief(step, round_number, rejected, findings_text)
     return findings_text
 
 
@@ -2395,11 +2405,11 @@ def _fixup_gates(step: _Step, round_number: int) -> int:
             raise StepFailed(domain.fixup_gates_reason(mode, [outcome.label for outcome in red]))
         round_number += 1
         copies = copy_gate_logs(red, _scratch_directory(step.run_dir, step.ticket.id, ROLE_FIXUP))
-        findings_text = _run_fixup(
+        # A fix-up of red gates can add no commit (#377): the gates then run again on `tip`.
+        _run_fixup(
             step, round_number, tip, red_gates_text(tip, [(outcome.command, outcome.output) for outcome in red], copies, "the fix-up commit"),
             True, {"trigger": TRIGGER_GATES_RED},
         )
-        _checked_fixup_brief(step, round_number, tip, findings_text)
 
 
 def _journal_violation(journal: Journal, ticket: str, round_number: int, violation: InvariantViolation) -> None:

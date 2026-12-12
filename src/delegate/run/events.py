@@ -66,6 +66,7 @@ FIXUP_START: str = "fixup-start"
 FIXUP_RESULT: str = "fixup-result"
 FIXUP_REPORT: str = "fixup-report"
 FIXUP_REFUSED: str = "fixup-refused"
+FIXUP_NO_COMMIT: str = "fixup-no-commit"
 RUN_BRANCH_ADVANCE: str = "run-branch-advance"
 RUN_BRANCH_MOVED: str = "run-branch-moved"
 STEP_END: str = "step-end"
@@ -640,6 +641,12 @@ class FixupRefused(TypedDict):
     reason: str
 
 
+class FixupNoCommit(TypedDict):
+    ticket: str
+    round: int
+    commit: str
+
+
 class RunBranchAdvance(TypedDict):
     ticket: str
     run_branch: str
@@ -737,6 +744,7 @@ EVENTS: dict[str, type] = {
     FIXUP_RESULT: FixupResult,
     FIXUP_REPORT: FixupReport,
     FIXUP_REFUSED: FixupRefused,
+    FIXUP_NO_COMMIT: FixupNoCommit,
     RUN_BRANCH_ADVANCE: RunBranchAdvance,
     RUN_BRANCH_MOVED: RunBranchMoved,
     STEP_END: StepEnd,

@@ -132,10 +132,11 @@ class ChainSteps:
 
     Each field has the signature of the engine function that it holds: `make_step` makes the step of a stack (`_Step`),
     `run_gate` runs one gate of the step (`gate_run.run_gate_with_output`), `copy_gate_logs`, `scratch_directory` and `red_gates_text` write the
-    findings of red gates, `run_fixup` and `checked_fixup_brief` run a fix-up round and check its commit, `findings_text`
-    writes the findings of a verdict, `verify_round` runs one verifier, `check_run_branch`, `check_verifier_stop` and
-    `advance_run_branch` are the checks of the run branch, `ends_the_run` and `halt_reason` sort an error that ends the run,
-    and `prepare_worktree` runs the `prepare` of the stack of a step in the worktree of the tip when it needs it (#376).
+    findings of red gates, `run_fixup` runs a fix-up round and checks its commit, `checked_fixup_brief` checks the commits of
+    the fix-ups after a REJECT again and gives the scoped brief, `findings_text` writes the findings of a verdict,
+    `verify_round` runs one verifier, `check_run_branch`, `check_verifier_stop` and `advance_run_branch` are the checks of the run branch,
+    `ends_the_run` and `halt_reason` sort an error that ends the run, and `prepare_worktree` runs the `prepare` of the stack
+    of a step in the worktree of the tip when it needs it (#376).
     """
 
     make_step: Callable[..., ChainStep]
@@ -369,10 +370,13 @@ class ChainRun:
             self._fixup(step, round_number, tip, self.steps.findings_text(findings), False)
 
     def _fixup(self, step: ChainStep, round_number: int, rejected: str, findings: str, red_gates: bool) -> None:
-        """Run one fix-up round on the chain tip, and check its commit. The gates of the chain run after it."""
+        """Run one fix-up round on the chain tip, and check its commit. The gates of the chain run after it.
+
+        The fix-up of a REJECT must add a commit. The fix-up of red gates can add no commit (#377): the gates then run
+        again on the same tip, and the verifier after green gates is the verifier that runs when no fix-up ran.
+        """
         trigger = TRIGGER_GATES_RED if red_gates else TRIGGER_REJECT
-        findings_text = self.steps.run_fixup(step, round_number, rejected, findings, red_gates, {**step.chain_fields, "trigger": trigger})
-        self.steps.checked_fixup_brief(step, round_number, rejected, findings_text)
+        self.steps.run_fixup(step, round_number, rejected, findings, red_gates, {**step.chain_fields, "trigger": trigger})
 
     def _reject(self, failed: StepFailed, tickets: list[Ticket], unverified: list[str]) -> list[str]:
         """Fail the tickets of a stack that did not pass, and the tickets of the stacks after it. Return the unmapped findings."""
