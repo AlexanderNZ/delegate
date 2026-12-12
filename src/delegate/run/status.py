@@ -144,6 +144,7 @@ def _ticket(
     return TicketSnapshot(ticket, state, phase, elapsed, new, cache, idle, gate_command, gate_idle, **table), duration
 
 
+# The phases of the gates of one ticket that run every gate of its stack: the build, and the gates after a rebase.
 _GATE_RUN_PHASES: frozenset[str] = frozenset({"build", "rebase"})
 
 # The events of a ticket that start a new run of its gates: a valid report starts the build gates, and a rebase the
