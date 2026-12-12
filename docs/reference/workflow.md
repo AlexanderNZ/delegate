@@ -282,6 +282,7 @@ prepare = ["npm ci"]
 The engine runs the commands in order, with the environment of a gate, in each tree before an agent starts in it:
 
 - In the worktree of a ticket, after the engine makes it and before the specialist starts. When a resume or a retry makes the worktree again, the commands run again before the gates.
+- In `economy` mode, in the worktree of the last ticket of the chain, before the chain gates of each stack that is not the stack of that ticket. The chain gates and the chain fix-up of every stack run in that worktree. See [the prepare commands](run.md#the-prepare-commands).
 - In the temporary copy of each verifier, before the verifier starts. The engine makes the proof copy after the commands, so the proof copy holds what they made.
 
 A command that fails ends the step `failed` with the reason `prepare failed: <command>`. It is not a gate, and it starts no fix-up round. See [the prepare commands](run.md#the-prepare-commands).

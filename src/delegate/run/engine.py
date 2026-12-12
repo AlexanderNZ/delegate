@@ -1641,7 +1641,7 @@ def _run_prepare(step: _Step, tree: str, path: Path, round_number: int) -> None:
     work of the specialist.
     """
     gates, vcs, journal, stack, ticket, repo = step.run.gates, step.run.vcs, step.journal, step.stack, step.ticket.id, step.run.repo
-    fields: dict[str, object] = {"ticket": ticket, "round": round_number, "tree": tree, "path": str(path)}
+    fields: dict[str, object] = {"ticket": ticket, "stack": step.ticket.stack, "round": round_number, "tree": tree, "path": str(path)}
     # The verifier copy is a repository of its own, which holds its settings itself.
     environment = {**(worktree_environment(vcs, path) if tree == TREE_WORKTREE else {}), PREPARE_REPO_VARIABLE: str(repo)}
     for command in stack.prepare:
@@ -1671,14 +1671,42 @@ def _prepare_ticket_worktree(step: _Step, made: bool) -> None:
     stack, ticket = step.stack, step.ticket.id
     if not stack.prepare:
         return
-    if not made:
-        last = None
-        for event in step.journal.events:
-            if event["event"] in ("prepare-start", "prepare-result") and event.get("ticket") == ticket and event.get("tree") == TREE_WORKTREE:
-                last = event
-        if last is not None and last["event"] == "prepare-result" and last["exit_status"] == 0 and last["command"] == stack.prepare[-1]:
-            return
+    # The path keeps out the prepare of a stack of the chain that names this ticket and runs in the worktree of the tip (#376).
+    if not made and _completes_prepare(_newest_prepare(step, lambda event: event.get("ticket") == ticket), stack):
+        return
     _run_prepare(step, TREE_WORKTREE, step.worktree, 0)
+
+
+def _newest_prepare(step: _Step, counts: Callable[[dict[str, object]], bool]) -> dict[str, object] | None:
+    """The newest `prepare-start` or `prepare-result` in the worktree of the step that `counts` takes, or None when the journal holds none."""
+    newest = None
+    for event in step.journal.events:
+        if (
+            event["event"] in ("prepare-start", "prepare-result") and event.get("tree") == TREE_WORKTREE
+            and event.get("path") == str(step.worktree) and counts(event)
+        ):
+            newest = event
+    return newest
+
+
+def _completes_prepare(event: dict[str, object] | None, stack: Stack) -> bool:
+    """True when `event` is the `prepare-result` with exit status 0 of the last `prepare` command of `stack`."""
+    return event is not None and event["event"] == "prepare-result" and event["exit_status"] == 0 and event["command"] == stack.prepare[-1]
+
+
+def _prepare_chain_worktree(step: _Step) -> None:
+    """Run the `prepare` commands of the stack of a chain step in the worktree of the tip of the chain, when it needs them (#376).
+
+    The chain gates and the chain fix-up of each stack run in the worktree of the ticket at the tip of the chain (`anchor`).
+    The engine ran the `prepare` of the stack of that ticket in it when it built the ticket. `chain.ChainRun` calls this
+    function before the chain gates of each other stack. The commands run once for each stack in the tree: they do not run
+    again when the newest prepare of this stack in the tree is complete. The ticket of a chain step is the last ticket of
+    the stack, whose own worktree has a prepare too, so the check uses the stack and the path, not the ticket.
+    Raise `StepFailed` when a command fails or leaves the worktree not clean (see `_run_prepare`).
+    """
+    stack, name = step.stack, step.ticket.stack
+    if stack.prepare and not _completes_prepare(_newest_prepare(step, lambda event: event.get("stack") == name), stack):
+        _run_prepare(step, TREE_WORKTREE, step.worktree, 0)
 
 
 def _build_ticket(
@@ -2755,6 +2783,7 @@ def _chain_steps() -> chain.ChainSteps:
         red_gates_text=red_gates_text, run_fixup=_run_fixup, checked_fixup_brief=_checked_fixup_brief, findings_text=_findings_text,
         verify_round=_verify_round, check_run_branch=_check_run_branch, check_verifier_stop=_check_verifier_stop,
         advance_run_branch=_advance_run_branch, ends_the_run=_ends_the_run, halt_reason=_halt_reason,
+        prepare_worktree=_prepare_chain_worktree,
     )
 
 

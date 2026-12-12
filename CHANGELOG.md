@@ -10,6 +10,10 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 - The docs site serves its fonts from the repository, not from Google Fonts (#374). `docs/stylesheets/fonts/` holds the woff2 files of Noto Serif (normal and italic), Open Sans and Noto Sans Mono, in the subsets `latin` and `latin-ext`, with the licence text of each family (`<Family>-OFL.txt`). `docs/stylesheets/delegate.css` declares them with `@font-face`, and `zensical.toml` sets `font = false`. The text looks the same, and the built site makes no request to a Google host.
 
+### Fixed
+
+- In `economy` mode, the chain gates and the chain fix-up of a stack that is not the stack of the last ticket of the chain ran in the worktree of that ticket with no `prepare` of their own stack (#376). That worktree got only the `prepare` of the stack of the last ticket, so a gate that needs installed tools, for example `stylelint` after `npm ci`, failed with `command not found`. Now the engine runs the `prepare` commands of each other stack in that worktree before the first chain gate of the stack, once for each stack. A resume runs them again only when the journal holds no complete run of them for that stack in that worktree. A command that fails fails the verification of the stack with the reason `prepare failed: <command>`, and a worktree that is not clean after them fails it with the reason `prepare left <paths> in the worktree; ...`. `prepare-start` and `prepare-result` have the new field `stack`. A chain of one stack does not change. See `docs/reference/run.md`.
+
 ## [1.22.0] - 2026-11-15
 
 ### Consumer impact

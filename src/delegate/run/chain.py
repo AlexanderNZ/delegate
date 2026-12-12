@@ -117,7 +117,8 @@ class ChainSteps:
     `run_gate` runs one gate of the step (`gate_run.run_gate_with_output`), `copy_gate_logs`, `scratch_directory` and `red_gates_text` write the
     findings of red gates, `run_fixup` and `checked_fixup_brief` run a fix-up round and check its commit, `findings_text`
     writes the findings of a verdict, `verify_round` runs one verifier, `check_run_branch`, `check_verifier_stop` and
-    `advance_run_branch` are the checks of the run branch, and `ends_the_run` and `halt_reason` sort an error that ends the run.
+    `advance_run_branch` are the checks of the run branch, `ends_the_run` and `halt_reason` sort an error that ends the run,
+    and `prepare_worktree` runs the `prepare` of the stack of a step in the worktree of the tip when it needs it (#376).
     """
 
     make_step: Callable[..., ChainStep]
@@ -134,6 +135,7 @@ class ChainSteps:
     advance_run_branch: Callable[[ChainStep, str], str | None]
     ends_the_run: Callable[[Exception], bool]
     halt_reason: Callable[[Exception], str]
+    prepare_worktree: Callable[[ChainStep], None]
 
 
 class ChainRun:
@@ -143,7 +145,9 @@ class ChainRun:
     ticket branch starts from the tip of the previous one, so the last branch
     holds all the work. For each stack of the chain, in the order of its first
     ticket, the engine first runs the gates of the stack once, on the chain tip,
-    in the worktree of the last ticket. Red gates start a fix-up round with the
+    in the worktree of the last ticket. Before the gates of a stack that is not
+    the stack of the last ticket, it runs the `prepare` of that stack in that
+    worktree (#376). A `prepare` that fails fails the stack. Red gates start a fix-up round with the
     output of the red gates, and the gates run again. Green gates go on to one
     verifier over the commits of the tickets of that stack: the brief holds a
     diff for each of those tickets, none for a ticket of another stack, and the
@@ -270,6 +274,9 @@ class ChainRun:
             if verdicts and domain.is_accepted(verdicts[-1]):
                 continue  # a resume: an earlier run accepted this stack already
             try:
+                if name != tip_ticket.stack:
+                    # The tip worktree got the prepare of the stack of the tip ticket only. Its gates and fix-ups need this one (#376).
+                    self.steps.prepare_worktree(step)
                 self._verify_stack(step, stack_pass.fixup_starts, chain_start, chain_redo(events, tickets[-1].id, name))
             except StepFailed as failed:
                 return self._reject(failed, tickets, stacks[position + 1 :])

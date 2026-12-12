@@ -307,6 +307,8 @@ class GateSkip(TypedDict):
 
 class PrepareStart(TypedDict):
     ticket: str
+    # The stack whose `prepare` runs (#376). A journal from before it has no such field.
+    stack: NotRequired[str]
     round: int
     tree: str
     path: str
@@ -316,6 +318,7 @@ class PrepareStart(TypedDict):
 
 class PrepareResult(TypedDict):
     ticket: str
+    stack: NotRequired[str]
     round: int
     tree: str
     path: str
