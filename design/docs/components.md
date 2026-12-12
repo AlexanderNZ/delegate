@@ -13,7 +13,7 @@ Numbers are permanent. C01–C11 come from v0.1.0; C12 on are new in v0.2.0. Eve
 | C06 | VerdictLine | live.py (VERDICT) | Verdict joined with the step end. | ACCEPT, REJECT · n findings; stepState | E4, E8, E13 |
 | C07 | ProblemLine | live.py problem branch | `✗ #id <problem>` in `warn`; the run goes on (#222). | subject; problem text | E5 |
 | C08 | StallLine / TimeLimitLine | live.py `stall`, `time_limit` | Exit reasons in the feed. | minutes | E6 |
-| C09 | EventLine | live.py `_text` | Any other event. | run-start, resume, step-start, retry, continuation, continuation-limit, hotspot-finding, rebase, verify-start, invariant-violation (2 kinds), fixup-start, fixup-refused, skip, not skipped, stack-change | W1, E4 |
+| C09 | EventLine | live.py `_text` | Any other event. | run-start, resume, step-start, retry, continuation, continuation-limit, hotspot-finding, rebase, verify-start, invariant-violation (2 kinds), fixup-start, fixup-refused, fixup-no-commit, skip, not skipped, stack-change | W1, E4 |
 | C10 | PositionLine | cli/watch.py | `position <seq>` on exit. | seq | E5–E8, E10 |
 | C11 | EndedRunLine | run/watch.py `EndedRun` | One line when the newest run ended. | runId; result; local time; reason (abandoned); first problem | E2, E12 |
 | C12 | TableHeader | status.py `_table` | Dim column names; rail and tail have none. | columns after fit | W1, W2 |
