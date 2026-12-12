@@ -6,6 +6,8 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+## [1.22.1] - 2026-12-12
+
 ### Changed
 
 - The docs site serves its fonts from the repository, not from Google Fonts (#374). `docs/stylesheets/fonts/` holds the woff2 files of Noto Serif (normal and italic), Open Sans and Noto Sans Mono, in the subsets `latin` and `latin-ext`, with the licence text of each family (`<Family>-OFL.txt`). `docs/stylesheets/delegate.css` declares them with `@font-face`, and `zensical.toml` sets `font = false`. The text looks the same, and the built site makes no request to a Google host.
