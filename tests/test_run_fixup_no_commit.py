@@ -212,3 +212,57 @@ def test_a_chain_fixup_of_red_gates_with_no_commit_that_leaves_a_change_fails_th
     assert scripted.verifier_calls == []
     reasons = dict(of(events, "step-end", "ticket", "reason"))
     assert "`notes.txt`" in reasons["b"] and "no gate ran" in reasons["b"]
+
+
+# The words of the fix-up brief after red gates for a cause outside the code (#380). A brief after a REJECT does not have them.
+OUTSIDE_THE_CODE = "When the cause of a red gate is outside the code, for example a dependency that is not installed in the worktree"
+
+
+def rejected_commit_section(prompt: str) -> str:
+    return prompt.split("## Rejected commit")[1].split("\n## ")[0]
+
+
+def test_a_chain_fixup_with_no_commit_names_the_stack_and_the_tickets_and_its_brief_says_a_cause_outside_the_code_needs_no_commit(
+    tmp_path, capsys, scripted
+):
+    scripted.fixup_files, scripted.fixup_commit = {"deps.ok": "installed\n"}, False
+    repo = economy_repo(tmp_path, NEEDS_DEPS)
+
+    code, out, err = run(repo, capsys)
+
+    assert (code, err) == (0, "")
+    red_tip = tip(repo, "run/demo-b")
+    (no_commit,) = [e for e in read_journal(out) if e["event"] == "fixup-no-commit"]
+    assert (no_commit["ticket"], no_commit["round"], no_commit["commit"]) == ("b", 1, red_tip)
+    assert (no_commit["stack"], no_commit["tickets"]) == ("python", ["a", "b"])
+    (fixup,) = scripted.fixup_calls
+    section = rejected_commit_section(fixup.prompt)
+    assert OUTSIDE_THE_CODE in section
+    assert "make no commit" in section and f"The engine then runs the gates again on `{red_tip}`." in section
+
+
+def test_an_assure_fixup_with_no_commit_has_no_chain_fields_and_only_the_brief_after_red_gates_says_a_cause_outside_the_code(
+    tmp_path, capsys, scripted
+):
+    scripted.verdict_sequence = ["REJECT", "ACCEPT"]
+    scripted.verdict_findings = [FINDING]
+
+    def second_fixup_commits_nothing(request):
+        if "## Findings to fix" in request.prompt and len(scripted.fixup_calls) == 1:
+            scripted.fixup_files, scripted.fixup_commit = {"deps.ok": "installed\n"}, False
+
+    scripted.on_specialist = second_fixup_commits_nothing
+    repo = assure_repo(tmp_path, "test ! -f fixup-1.txt || " + NEEDS_DEPS)
+
+    code, out, err = run(repo, capsys)
+
+    assert (code, err) == (0, "")
+    _, fixup = git(repo, "rev-list", "--reverse", "main..run/demo-a").split()
+    (no_commit,) = [e for e in read_journal(out) if e["event"] == "fixup-no-commit"]
+    assert (no_commit["ticket"], no_commit["round"], no_commit["commit"]) == ("a", 2, fixup)
+    assert "stack" not in no_commit and "tickets" not in no_commit
+    after_reject, after_red_gates = scripted.fixup_calls
+    assert "A verifier rejected the commit" in rejected_commit_section(after_reject.prompt)
+    assert OUTSIDE_THE_CODE not in after_reject.prompt
+    assert "The gates of the engine are red" in rejected_commit_section(after_red_gates.prompt)
+    assert OUTSIDE_THE_CODE in rejected_commit_section(after_red_gates.prompt)

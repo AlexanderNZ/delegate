@@ -784,7 +784,8 @@ def specialist_brief(
     findings verbatim and the rejected commit, and it tells the specialist to
     add the fix as a new commit on top of the rejected commit. With `red_gates`,
     the findings are the output of the gates that were red on the rejected
-    commit, and not the findings of a verifier.
+    commit, and not the findings of a verifier. The brief then also tells the
+    specialist that a cause outside the code needs no commit (#380).
 
     With `inputs.gates_at_chain_end`, the engine runs the gates once, on the tip of an
     `economy` chain, and not after this ticket. The specialist runs the tests of
@@ -817,12 +818,20 @@ def specialist_brief(
             f"The gates of the engine are red on the commit `{rejected}`. Fix the cause of each red gate above in this worktree."
             if red_gates else f"A verifier rejected the commit `{rejected}`. Fix the findings above in this worktree."
         )
-        pairs.append((
-            "## Rejected commit",
+        rule = (
             f"{cause} Add the fix as a new commit on top of `{rejected}`. "
             "Do not amend, rebase or reset: a verifier reads only the delta from the rejected commit, "
-            "and the engine refuses a branch that no longer holds it.",
-        ))
+            "and the engine refuses a branch that no longer holds it."
+        )
+        if red_gates:
+            # The fix-up of red gates can end with no commit (#377), and the brief says so (#380).
+            rule += (
+                "\n\nWhen the cause of a red gate is outside the code, for example a dependency that is not installed in "
+                "the worktree, the fix needs no commit. Remove the cause and make no commit. Leave no change that git "
+                "does not ignore. Give the status `committed` in your report, and give the cause in `summary`. "
+                f"The engine then runs the gates again on `{rejected}`."
+            )
+        pairs.append(("## Rejected commit", rule))
     pairs += _notes_pairs(inputs.notes)
     pairs += [
         ("## File boundary", boundary),

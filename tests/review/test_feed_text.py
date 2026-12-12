@@ -211,6 +211,7 @@ def test_the_start_of_a_run_names_its_id_its_mode_and_the_count_of_its_tickets()
         ("invariant-violation", {"kind": "journal-changed"}, "invariant violation: another writer changed the journal"),
         ("invariant-violation", {"kind": "worktree"}, "invariant violation: the verifier changed the worktree"),
         ("fixup-refused", {"round": 1}, "fix-up round 1 refused"),
+        ("fixup-no-commit", {"round": 2}, "fix-up round 2 made no commit"),
         ("skip", {"reason": "built already"}, "skipped · built already"),
         ("skip", {}, "skipped"),
         ("unskip", {"outlook": "the run goes on"}, "not skipped · the run goes on"),

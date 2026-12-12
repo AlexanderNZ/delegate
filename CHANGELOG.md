@@ -6,6 +6,10 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+### Changed
+
+- `fixup-no-commit` has a line of its own in the feed of `delegate watch`: `fix-up round <n> made no commit` (#380). Before, the feed showed the name of the event. In the chain verification of `economy` mode, the event now also carries `stack` and `tickets`, as `fixup-start` does, and its line names the stack as the line of `fixup-start` does. The brief of a fix-up round that red gates started now tells the specialist that a cause outside the code, for example a dependency that is not installed, needs no commit: the specialist removes the cause, makes no commit, and gives the cause in the `summary` of its report, and the engine then runs the gates again. The brief of a fix-up round that a REJECT started does not change. See `docs/reference/run.md`.
+
 ## [1.22.1] - 2026-12-12
 
 ### Changed

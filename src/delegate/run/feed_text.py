@@ -23,7 +23,7 @@ Span = tuple[str, str]
 JOIN: Span = ("", SEPARATOR)
 
 # The events whose line names the stack of a chain, when the ticket of the event ends a chain.
-CHAIN_KINDS: frozenset[str] = frozenset({"verify-start", "fixup-start", "fixup-refused"})
+CHAIN_KINDS: frozenset[str] = frozenset({"verify-start", "fixup-start", "fixup-refused", "fixup-no-commit"})
 
 
 def duration(seconds: float) -> str:
@@ -200,6 +200,8 @@ def text(kind: str, event: dict[str, object]) -> str:
         return "invariant violation: the verifier changed the worktree"
     if kind == "fixup-refused":
         return f"fix-up round {event['round']} refused"
+    if kind == "fixup-no-commit":
+        return f"fix-up round {event['round']} made no commit"
     if kind == "skip":
         return f"skipped{SEPARATOR}{event['reason']}" if event.get("reason") else "skipped"
     if kind == "unskip":

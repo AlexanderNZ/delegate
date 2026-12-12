@@ -2336,7 +2336,7 @@ def _run_fixup(
     if uncommitted and (red_gates or state.head != rejected):
         raise StepFailed(_uncommitted_reason(uncommitted) + f"; no gate ran (after the fix-up of round {round_number})")
     if red_gates and state.head == rejected and branch_tip(step.run.vcs, step.run.repo, step.branch) == rejected:
-        step.journal.append("fixup-no-commit", ticket=ticket.id, round=round_number, commit=rejected)
+        step.journal.append("fixup-no-commit", ticket=ticket.id, round=round_number, commit=rejected, **step.chain_fields)
         return findings_text
     _checked_fixup_brief(step, round_number, rejected, findings_text)
     return findings_text

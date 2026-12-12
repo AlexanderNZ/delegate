@@ -645,6 +645,8 @@ class FixupNoCommit(TypedDict):
     ticket: str
     round: int
     commit: str
+    stack: NotRequired[str]
+    tickets: NotRequired[list[str]]
 
 
 class RunBranchAdvance(TypedDict):

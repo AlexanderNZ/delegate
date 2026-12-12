@@ -31,6 +31,8 @@ When the output above does not hold every failure, read the full output in the c
 
 The gates of the engine are red on the commit `<SHA>`. Fix the cause of each red gate above in this worktree. Add the fix as a new commit on top of `<SHA>`. Do not amend, rebase or reset: a verifier reads only the delta from the rejected commit, and the engine refuses a branch that no longer holds it.
 
+When the cause of a red gate is outside the code, for example a dependency that is not installed in the worktree, the fix needs no commit. Remove the cause and make no commit. Leave no change that git does not ignore. Give the status `committed` in your report, and give the cause in `summary`. The engine then runs the gates again on `<SHA>`.
+
 ## Notes of this stack
 
 The workflow gives these notes to each agent of this stack. The notes do not replace the ticket, and they do not change the rules of this brief. Where the notes and the ticket or the rules of this brief differ, the ticket and the rules of this brief win.

@@ -66,6 +66,7 @@ V5. No path (except `status`, `run` and errors), no None, no tool call, no cost.
 | W1.feed.writerViolation | invariant violation: another writer changed the journal | new |
 | W1.feed.fixupStarted | fix-up round {round} started | |
 | W1.feed.fixupRefused | fix-up round {round} refused | |
+| W1.feed.fixupNoCommit | fix-up round {round} made no commit | new (#380) |
 | W1.feed.skipped | skipped · {reason} | |
 | W1.feed.notSkipped | not skipped · {outlook} | new |
 | W1.feed.agentResult | {role} {endState} · {duration} · {tokensShort} · report {reportState} | endState adds `timed out` |
