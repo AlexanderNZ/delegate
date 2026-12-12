@@ -908,8 +908,9 @@ def resume_checks(
     )
     if plan is not None and workflow.mode == domain.ECONOMY and not plan.restart:
         # A ticket of a later stack that the stop failed does not count: the retried ticket starts from the chain before it (#209).
+        # Nor does a built ticket after it: the tip of a chain whose stack the verification accepted (#378).
         before = [t.id for t in order[: [t.id for t in order].index(plan.ticket)]]
-        chain = [*progress.built, *(t for t in plan.revive if t in before)]
+        chain = [t for t in [*progress.built, *plan.revive] if t in before]
         _check_chain_start(workflow, order, chain, plan, vcs, repo, run_base, run_id)
     if plan is not None and coordinator_commit is not None:
         plan = replace(plan, coordinator=check_coordinator_commit(workflow, plan, vcs, repo, run_id, coordinator_commit, config_paths))

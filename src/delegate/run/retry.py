@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ..ports.vcs import VcsError, VersionControl
 from . import domain, run_state, step_scans
+from .chain import standing_accepts
 from .context import ResumeRequest
 from .errors import EngineError
 from .events import (
@@ -54,6 +55,9 @@ class RetryPlan:
     phase `chain` it holds the other tickets that the verification of the chain failed (see `_chain_retry_plan`).
 
     `coordinator` is the commit of `--coordinator-commit`, when the engine accepted it (see `check_coordinator_commit`).
+
+    `tip` is set for the phase `chain` when the ticket at the tip of the chain is built and is not `ticket` (#378, see
+    `_chain_retry_plan`).
     """
 
     ticket: str
@@ -65,6 +69,7 @@ class RetryPlan:
     restart: bool = False
     revive: tuple[str, ...] = ()
     coordinator: CoordinatorCommit | None = None
+    tip: ChainTip | None = None
 
     @property
     def coordinator_fields(self) -> dict[str, object]:
@@ -72,6 +77,18 @@ class RetryPlan:
         if self.coordinator is None:
             return {}
         return {"coordinator_commit": self.coordinator.commit, "coordinator_paths": list(self.coordinator.paths)}
+
+
+@dataclass(frozen=True)
+class ChainTip:
+    """The ticket at the tip of a chain whose verification failed, when the retry of another ticket goes on with the chain (#378).
+
+    `fixups_from` is the commit from which the fix-up commits of the chain on the branch of `ticket` start: the tip of
+    the work of the step of `ticket`. It is None when the verification of the chain made no fix-up after that step.
+    """
+
+    ticket: str
+    fixups_from: str | None
 
 
 @dataclass(frozen=True)
@@ -136,7 +153,9 @@ def retry_plan(
     if ticket_id not in {ticket.id for ticket in workflow.tickets}:
         raise EngineError(f"{refused}: it is not a ticket of the run")
     if ticket_id in progress.built:
-        raise EngineError(f"{refused}: it is built; --retry goes on only with a step that failed")
+        goes_on = _accepted_tip_retry(workflow, progress)
+        where = f"; the verification of the chain failed ticket {goes_on!r}: retry it with --retry {goes_on}" if goes_on else ""
+        raise EngineError(f"{refused}: it is built; --retry goes on only with a step that failed{where}")
     if ticket_id in progress.skipped:
         raise EngineError(f"{refused}: it was skipped; --retry goes on only with a step that failed")
     if ticket_id == progress.open_ticket:
@@ -277,7 +296,8 @@ def _economy_retry_plan(
 
     A step that the verification of the chain failed goes on with the verification of the chain: the phase is `chain`
     (see `_chain_retry_plan`), with a commit of the coordinator (`coordinator`, #225) or with none (#269). Only the
-    ticket at the tip of the chain goes on. A step after which the run built a ticket is refused: the
+    ticket at the tip of the chain goes on, or, when the tip is built, the last ticket that the verification of the chain
+    failed (#378). A step after which the run built a ticket is refused: the
     branch of that ticket does not hold the commits of this step. A step with
     no `step-start` is refused too. `_check_chain_start` refuses a step whose
     chain start moved.
@@ -332,10 +352,18 @@ def _chain_retry_plan(
     and then passes, or a stop of the agent check before a verifier session of the chain (#261). When the gates were green
     on the tip, the new verification counts that result (see `gate-skip`), and a verifier starts.
 
-    Raise EngineError when a ticket after `ticket_id` in the plan is in the chain, and name the ticket at the tip. With no
-    `coordinator`, also raise EngineError when the agent check stopped the chain before the fix-up of an earlier ticket
-    (see `_chain_stop`): the retry of that ticket goes on at the stopped fix-up, and a retry of the tip drops the fix-up
-    and its findings. So the retry hints name the chain once (see `retry_hints`).
+    The ticket at the tip of the chain can be built: the verification of the chain accepted its stack, and then failed a
+    stack after it, for example in the order A, B, A (#378). The tip then stays built, and a retry of it is refused. The
+    retry of the last ticket in the plan that the verification of the chain failed goes on instead (see
+    `_accepted_tip_retry`). The plan names the tip in `tip`. Each stack keeps the ACCEPT that still stands (see
+    `chain.standing_accepts`), and each stack that failed runs its gates and a fresh verifier on the tip. A commit of the
+    coordinator goes on the branch of the tip, as for a retry of the tip.
+
+    Raise EngineError when a ticket after `ticket_id` in the plan is in the chain, and name the ticket whose retry goes
+    on: the tip, or the ticket of `_accepted_tip_retry`. With no `coordinator`, also raise EngineError when the agent
+    check stopped the chain before the fix-up of an earlier ticket (see `_chain_stop`): the retry of that ticket goes on
+    at the stopped fix-up, and a retry of the tip drops the fix-up and its findings. So the retry hints name the chain
+    once (see `retry_hints`).
     """
     order = plan_order(workflow)
     revive = tuple(
@@ -343,16 +371,57 @@ def _chain_retry_plan(
         if ticket.id != ticket_id and ticket.id in progress.failed and step_scans.chain_failed(step_scans.step_events(progress.events, ticket.id))
     )
     chain = [ticket.id for ticket in order if ticket.id == ticket_id or ticket.id in revive or ticket.id in progress.built]
+    tip: ChainTip | None = None
     if chain[-1] != ticket_id:
         where = "put the commit of the coordinator on its branch, and " if coordinator else ""
-        raise EngineError(f"{refused}: ticket {chain[-1]!r} is at the tip of the chain; {where}retry it with --retry {chain[-1]}")
+        goes_on = _accepted_tip_retry(workflow, progress)
+        if goes_on is None:
+            raise EngineError(f"{refused}: ticket {chain[-1]!r} is at the tip of the chain; {where}retry it with --retry {chain[-1]}")
+        if goes_on != ticket_id:
+            where = f"put the commit of the coordinator on the branch of ticket {chain[-1]!r}, and " if coordinator else ""
+            raise EngineError(
+                f"{refused}: ticket {chain[-1]!r} at the tip of the chain is built; {where}retry the chain with --retry {goes_on}"
+            )
+        tip = ChainTip(chain[-1], _fixups_from(progress.events, chain[-1]))
     stopped = next((other for other in revive if _chain_stop(tuple(step_scans.step_events(progress.events, other))) is not None), None)
     if stopped is not None and not coordinator:
         raise EngineError(
             f"{refused}: the agent check stopped the chain before the fix-up of ticket {stopped!r}; "
             f"retry it with --retry {stopped} --agents-changed"
         )
-    return RetryPlan(ticket_id, RETRY_PHASE_CHAIN, 0, prior, revive=revive)
+    return RetryPlan(ticket_id, RETRY_PHASE_CHAIN, 0, prior, revive=revive, tip=tip)
+
+
+def _accepted_tip_retry(workflow: Workflow, progress: Progress) -> str | None:
+    """The ticket whose retry goes on with the verification of a chain whose tip ticket is built (#378), or None.
+
+    The verification of the chain failed a stack, and the ticket at the tip of the chain is built, because its stack has
+    an ACCEPT that still stands (see `chain.standing_accepts`). The ticket is the last ticket in the plan that the
+    verification of the chain failed, so the retry hints name the chain once. In each other state, also in `assure`
+    mode and when the verification of the chain failed the tip, return None.
+    """
+    if workflow.mode != domain.ECONOMY:
+        return None
+    order = plan_order(workflow)
+    failed = [
+        ticket.id for ticket in order
+        if ticket.id in progress.failed and step_scans.chain_failed(step_scans.step_events(progress.events, ticket.id))
+    ]
+    chain = [ticket for ticket in order if ticket.id in failed or ticket.id in progress.built]
+    if not failed or chain[-1].id not in progress.built:
+        return None
+    return failed[-1] if chain[-1].stack in standing_accepts(progress.events, chain[-1].id) else None
+
+
+def _fixups_from(events: Sequence[dict[str, object]], tip: str) -> str | None:
+    """The commit from which the fix-ups of the chain start on the branch of `tip`, or None when the chain made none (#378).
+
+    It is the commit of the first chain `fixup-start` after the newest `step-start` of `tip`: each fix-up of the chain
+    is a commit on the tip of the chain, after the work of the step of `tip`.
+    """
+    starts = [index for index, e in enumerate(events) if e["event"] == "step-start" and e.get("ticket") == tip]
+    fixups = [e for e in events[starts[-1] if starts else 0 :] if e["event"] == "fixup-start" and "stack" in e]
+    return str(fixups[0]["rejected_commit"]) if fixups else None
 
 
 def _step_since(prior: Sequence[dict[str, object]]) -> str:
@@ -382,7 +451,9 @@ def check_coordinator_commit(
         )
     ticket = next(ticket for ticket in workflow.tickets if ticket.id == plan.ticket)
     stack = workflow.stacks[ticket.stack]
-    branch = ticket_branch(workflow, ticket)
+    # A retry of a chain whose tip ticket is built takes the commit on the branch of the tip (#378).
+    owner = ticket if plan.tip is None else next(t for t in workflow.tickets if t.id == plan.tip.ticket)
+    branch = ticket_branch(workflow, owner)
     try:
         commit = vcs.commit_of(repo, given)
     except VcsError as error:
@@ -417,13 +488,22 @@ def check_chain_hotspots(
     them again, so the retry checks them before the journal changes. The change of `coordinator`, the commit of
     `--coordinator-commit`, does not count, and nor does the change of a commit of the coordinator that an earlier retry
     of the step recorded (see `coordinator_commits`). Raise EngineError, which names each match.
+
+    When the plan names a built tip ticket (`tip`, #378), the commits are those of the branch of the ticket after the start
+    of the work of the step, and the fix-up commits of the chain on the branch of the tip. The commits of the tip ticket
+    are not counted: its own step checked them against the hotspots of its stack.
     """
     ticket = next(ticket for ticket in workflow.tickets if ticket.id == plan.ticket)
     since = _step_since(plan.prior)
     with vcs_errors():
-        tip = coordinator or branch_tip(vcs, repo, ticket_branch(workflow, ticket))
         excluded = {commit for commit, _ in coordinator_commits(vcs, repo, plan.prior)} | ({coordinator} if coordinator else set())
-        matches = hotspot_matches(paths_without(vcs, repo, since, tip, True, excluded), workflow.stacks[ticket.stack].all_hotspots(config_paths))
+        own = coordinator if plan.tip is None and coordinator else branch_tip(vcs, repo, ticket_branch(workflow, ticket))
+        paths = set(paths_without(vcs, repo, since, own, True, excluded))
+        if plan.tip is not None and plan.tip.fixups_from is not None:
+            owner = next(t for t in workflow.tickets if t.id == plan.tip.ticket)
+            tip = coordinator or branch_tip(vcs, repo, ticket_branch(workflow, owner))
+            paths.update(paths_without(vcs, repo, plan.tip.fixups_from, tip, True, excluded))
+        matches = hotspot_matches(sorted(paths), workflow.stacks[ticket.stack].all_hotspots(config_paths))
     if not matches:
         return
     found = "; ".join(f"{m.path} matches the hotspot {m.pattern!r}" for m in matches)
@@ -538,7 +618,8 @@ def retry_hints(workflow: Workflow, journal: Path, run_id: str, config_paths: Se
     A failed ticket whose retry the rules refuse has no hint. A retry that the rules accept only with a new text of the
     ticket (see `_restart_step`) has a hint: the retry goes on when the text changes. In `economy` mode, a retry of a
     ticket that the verification of the chain failed goes on only at one ticket: the ticket at the tip of the chain, or
-    after a stop before a chain fix-up the ticket that ends the stack (#209). So the hints name that ticket once. The
+    after a stop before a chain fix-up the ticket that ends the stack (#209), or when the tip is built the last ticket
+    that the verification of the chain failed (#378). So the hints name that ticket once. The
     retry of the tip goes on with no commit (#269). Its hint names a commit of the coordinator (#225) only when the newest
     report of a chain fix-up names a hotspot path (see `_chain_report_names_hotspot`). In `assure` mode, the hint
     of a step whose report says partial or blocked names the retry with a commit of the coordinator (#264) when the
