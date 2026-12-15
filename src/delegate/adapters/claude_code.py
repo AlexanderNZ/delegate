@@ -488,12 +488,14 @@ class ClaudeCodeAdapter:
             files.append(SealedFile(settings, _digest(settings)))
         return SealedAgent(agent, f"{plugin}:{agent}", into, tuple(files), found)
 
-    def permits(self, sealed: SealedAgent, command: str) -> str | None:
+    def permits(self, sealed: SealedAgent, command: str, cwd: Path | None = None) -> str | None:
         """Run each Bash hook of the sealed `hooks/hooks.json` with `command` on standard input, as the harness does.
 
         A hook that exits 0 permits the command. Any other exit status denies it: the guard blocks with status 2.
         The reason names the exit status and the message of the hook. A sealed file that lists tools but not `Bash`
-        denies every command.
+        denies every command. With `cwd`, the hook input has it as its `cwd` field, as the harness sends it (#381), so a
+        gate of the form `nix develop -c ...` is checked in the repository, a git tree, and not in the working
+        directory of the `delegate` process.
         """
         agent_file = sealed.directory / "agents" / f"{sealed.agent}.md"
         try:
@@ -513,7 +515,10 @@ class ClaudeCodeAdapter:
         listed = [t.strip() for t in tools.split(",")] if isinstance(tools, str) else list(tools or [])
         if tools is not None and "Bash" not in listed:
             return "the agent does not list the Bash tool"
-        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+        body: dict[str, object] = {"tool_name": "Bash", "tool_input": {"command": command}}
+        if cwd is not None:
+            body["cwd"] = str(cwd)
+        payload = json.dumps(body)
         shell = shutil.which("bash") or shutil.which("sh") or "sh"
         for hook in _bash_hooks(hooks):
             try:

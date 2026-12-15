@@ -227,3 +227,26 @@ def test_a_scripted_adapter_that_seals_names_the_paths_it_looked_in_for_a_missin
 
     assert code == 1
     assert str(repo / ".claude" / "agents" / "python-specialist.md") in err
+
+
+def test_a_nix_develop_gate_passes_the_check_when_delegate_starts_in_a_folder_with_no_git_entry(tmp_path, home, tiers, capsys, monkeypatch):
+    # The verifier runs the gate in the temporary copy, a git tree, so the check runs it with the repository as the
+    # working directory of the hook (#381). From a folder with no .git entry, the guard denies a nix command there.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "workflow.toml").write_text(
+        WORKFLOW.format(adapter="claude-code").replace('gates = ["python3 -m pytest -rs"]', 'gates = ["nix develop -c python3 -m pytest -rs"]')
+    )
+    git(repo, *TEMPLATE_GIT, "init", "-q", "-b", "main")
+    git(repo, *TEMPLATE_GIT, "add", "-A")
+    git(repo, *TEMPLATE_GIT, "commit", "-q", "-m", "seed")
+    write_agents(repo, "claude-code", tiers)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "flake.nix").write_text("{ outputs = _: { }; }\n")
+    monkeypatch.chdir(plain)
+
+    code, out, err = dry_run(repo, capsys)
+
+    assert (code, err) == (0, "")
+    assert [line for line in out.splitlines() if "checked" in line] == ["stack python: checked", "stack docs: checked"]

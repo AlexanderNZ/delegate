@@ -506,6 +506,15 @@ writes the index and the branch of the real worktree.
    `cd`, so the verifier needs no `cp` and no `rm` (#153). A host in `dontAsk`
    mode refuses a recursive `cp`, so a verifier that a person spawns there
    cannot make its own copy. When the proof copy is missing, rule 3 applies.
+5. Nix reads a copy with no `.git` entry as a path flake, and copies it whole
+   into the Nix store on each command, build output included (#381). To run a
+   gate of the form `nix develop -c <command>` in the copy, run
+   `nix develop <git tree> -c <command>` there. `<git tree>` is the temporary
+   copy of the engine in a `delegate run`, or else the tree that you copied.
+   Nix then reads the flake of the git tree, and the command runs on the files
+   of the copy. Run no other `nix` command in the copy: no `nix build` and no
+   `nix flake ...`. The verifier guard denies a `nix` command whose flake
+   folder has no `.git` entry.
 
 ## Merge protocol (sequential, coordinator-owned)
 Before each merge and each push, run `git branch --show-current` in the

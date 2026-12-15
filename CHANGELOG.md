@@ -6,6 +6,14 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+### Consumer impact
+
+- Render each committed verifier pair again with `agent-definitions render`, so that its Bash guard denies a `nix` command in a folder with no `.git` entry (#381). The text of the rendered Claude Code verifier changes too.
+
+### Fixed
+
+- A verifier no longer fills the Nix store with copies of a folder with no `.git` entry (#381). Nix reads such a folder as a path flake, and each `nix develop`, `nix build` and `nix flake ...` there copies the whole folder into the Nix store, build output included. The proof copy of a `delegate run`, and the copy of a red proof outside a run, are such folders. The verifier Bash guard now denies a `nix` command, also after `env` or after `nix develop -c`, when its flake folder has no `.git` entry, at it or above it. The flake folder is a flake reference that is a path, or else the directory of the last `cd` of the command, or else the working directory. The message tells the verifier to run `nix develop <git tree> -c <command>` from the folder: Nix then reads the flake of the git tree, and the command runs on the files of the folder. The verifier brief and the rendered Claude Code verifier give the same rule, with the temporary copy or the copied tree as `<git tree>`. The setup check of `delegate run --dry-run` and of the start of a run now runs the guard with the repository of the run as its working directory (the new argument `cwd` of `Adapter.permits`), so a gate `nix develop -c <command>` passes the check also when `delegate` starts in a folder with no `.git` entry. See `skills/agent-definitions/SKILL.md` and `docs/reference/run.md`.
+
 ## [1.23.0] - 2026-12-12
 
 ### Changed

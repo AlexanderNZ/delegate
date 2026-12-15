@@ -501,3 +501,41 @@ def test_the_skill_states_that_the_git_output_rule_is_stricter_than_git():
     flat = " ".join(SKILL.read_text().split())
 
     assert "each prefix of it down to `--o`, alone or with `=<path>`, whether or not git accepts that prefix" in flat
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_verifier_brief_names_the_nix_develop_form_with_the_copy_and_the_guard_permits_it_in_the_proof_copy(rendered, base, shell):
+    # The proof copy has no .git entry, so Nix copies it whole into the Nix store on each command there (#381). The
+    # brief tells the verifier to give the temporary copy, a git tree, as the flake reference.
+    scratch = base / "delegate-verify-x"
+    scratch.mkdir()
+    copy = scratch / "copy"
+    git(base, "clone", "-q", str(_repository(base)), str(copy))
+    proof = red_proof_copy(copy)
+    shutil.copytree(copy, proof, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+    brief = verifier_run_sections(copy, scratch / "verdict.json", "full")
+    hook = _bash_hook(rendered)
+
+    assert f"`nix develop {copy} -c <command>`" in brief
+    assert "`unverified`" in brief.split(f"nix develop {copy} -c", 1)[1].split("\n", 1)[0]
+    assert _guard(hook, shell, f"nix develop {copy} -c ./gradlew test", proof, base).returncode == 0
+    denied = _guard(hook, shell, "nix develop -c ./gradlew test", proof, base)
+    assert denied.returncode == 2, denied.stderr
+    assert "no .git entry" in denied.stderr
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_rendered_verifier_names_the_nix_develop_form_with_the_tree_and_the_guard_permits_it_in_the_copy(rendered, base, shell):
+    # The copy of step 1 has no .git entry, so a nix command there copies it into the Nix store (#381).
+    tree = _repository(base)
+    copy = base / "x"
+    body = _section(_body(rendered, "claude-code"), "Your shell")
+    hook = _bash_hook(rendered)
+    steps = [step.replace("<tree>", str(tree)).replace("/tmp/x", str(copy)) for step in BODY_STEPS]
+    _follow(hook, shell, base, tree, copy, steps)
+
+    assert "`nix develop <tree> -c <command>`" in body
+    assert _guard(hook, shell, f"nix develop {tree} -c ./gradlew test", copy, base).returncode == 0
+    denied = _guard(hook, shell, "nix flake check", copy, base)
+    assert denied.returncode == 2, denied.stderr
+    assert "no .git entry" in denied.stderr

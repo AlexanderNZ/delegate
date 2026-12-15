@@ -136,6 +136,54 @@ MKTEMP_TEMPLATE_MESSAGE = (
     "(mktemp, mktemp -d), a temp path (mktemp /tmp/x.XXXXXX), or -t with one name and no / (mktemp -d -t x)."
 )
 
+#: The deny message of a nix command whose flake folder has no .git entry, at it or above it (#381). $nf is the
+#: flake folder.
+NIX_PATH_FLAKE_MESSAGE = (
+    "The flake folder [$nf] of this nix command has no .git entry, at it or above it. Nix copies such a folder "
+    "into the Nix store on each command, build output included. From this folder, run nix develop <git tree> -c "
+    "<command>, with <git tree> the temporary copy of the engine in a delegate run, or else the tree that you "
+    "copied. Do not run nix build or nix flake ... in a folder with no .git entry."
+)
+
+#: The shell functions `ngit` and `nixck` (#381). Nix reads a folder with no
+#: `.git` entry, at it or above it, as a path flake, and each nix command
+#: there copies the whole folder into the Nix store, build output included.
+#:
+#: `ngit` returns 0 when the directory $1, or a directory above it, holds a
+#: `.git` entry: a directory, or the pointer file of a worktree. It adds "/.."
+#: to the path for each step up, so the file system resolves each step as the
+#: kernel does, also through a symbolic link. It stops at the root, where
+#: "/.." is the same directory. A path that does not exist returns 1. It starts
+#: no process.
+#:
+#: `nixck` tests the command "$g" when its first word is `nix`. The flake folder
+#: is the first word after `nix` that is a flake reference, before `-c`,
+#: `--command` or `--`. A word that starts with "-" is an option. A word with
+#: no ":", "/", "#", "?" or "." is a word of the subcommand (`flake check`). A
+#: flake reference that starts with "/", "." or "$TMPDIR", or that starts with
+#: "path:" with the prefix removed, is a path, with its "#" and "?" parts
+#: removed. A relative path counts from $cdd, the directory of the last `cd`
+#: of the command, or else the working directory. Each other flake reference
+#: (`nixpkgs#hello`, `git+file:///x`) is not a path: Nix copies no folder for
+#: it, so the function returns 0. With no flake reference, the flake folder is
+#: $cdd. When `ngit` returns 1 for the flake folder, the function denies the
+#: segment. The guard calls it before it removes the `nix develop` prefix, and
+#: again after it removes `env`, so `env -u X nix develop -c ...` and
+#: `nix develop -c env nix build` are tested too.
+NIX_FLAKE_FOLDER_CHECK = " ".join(
+    [
+        r"""ngit() { nd=$1; nn=0; while [ "$nn" -lt 128 ]; do [ -e "$nd/.git" ] && return 0;""",
+        r"""[ "$nd/.." -ef "$nd" ] && return 1; nd=$nd/..; nn=$((nn+1)); done; return 1; };""",
+        r"""nixck() { case "$g" in nix|"nix "*) ;; *) return 0 ;; esac; nf=;""",
+        r"""for nw in ${g#nix}; do case "$nw" in -c|--command|--) break ;; -*) continue ;; esac;""",
+        r"""nw=${nw//\"/}; nw=${nw//\'/}; nw=${nw//\\/};""",
+        r"""case "$nw" in path:*) nf=${nw#path:} ;; /*|.*|'$TMPDIR'*) nf=$nw ;; *[:/#?.]*) return 0 ;; *) continue ;; esac;""",
+        r"""break; done; nf=${nf%%[#?]*}; case "$nf" in '$TMPDIR'*) nf=$td${nf#'$TMPDIR'} ;; esac;""",
+        r"""case "$nf" in '') nf=$cdd ;; /*) ;; *) nf=${cdd%/}/$nf ;; esac;""",
+        f'ngit "$nf" || deny "$seg" "{NIX_PATH_FLAKE_MESSAGE}"; }}',
+    ]
+)
+
 #: The deny message of a mktemp directory that is not a temp path (#161).
 MKTEMP_DIRECTORY_MESSAGE = "mktemp makes its file in the directory of -p or --tmpdir, so that directory must be a temp path."
 
@@ -906,6 +954,15 @@ def verifier_bash_hook(
     symlink, --build runs build phases), so a hyphen-led word denies. Without
     -c, nix develop starts an interactive shell, and it stays a deny.
 
+    A segment whose command is "nix", also after "nix develop -c" or "env",
+    denies when its flake folder has no .git entry, at it or above it
+    (NIX_FLAKE_FOLDER_CHECK, #381). Nix reads such a folder as a path flake and
+    copies it into the Nix store on each command, build output included. The
+    flake folder is a flake reference that is a path, or else the directory of
+    the last "cd" of the command, or else the working directory. So in a proof
+    copy, "nix develop <git tree> -c <command>" stays permitted, and
+    "nix develop -c <command>" and "nix flake check" deny.
+
     A segment that starts with "direnv exec <dir>" loses that prefix too, so a
     gate that runs with a repository's .envrc is tested as the gate command.
     "direnv allow" writes direnv's allow list, and it stays a deny.
@@ -1042,7 +1099,8 @@ def _shell_start() -> list[str]:
 
 
 def _path_tests() -> list[str]:
-    """The shell functions that test a path: `istp`, `inwt`, `incd`, `rl`, `istmp`, `tdeny`, `mtpl` and `mdir`."""
+    """The shell functions that test a path: `istp`, `inwt`, `incd`, `rl`, `istmp`, `tdeny`, `mtpl`, `mdir`, `ngit`
+    and `nixck`."""
     # The guard reads a path as text and does not resolve a ".." component, so it denies each write target with one,
     # also when the path stays in a temp directory (#165). The message names the component, not a temp directory.
     dotdot = (
@@ -1093,6 +1151,8 @@ def _path_tests() -> list[str]:
         # The directory of mktemp -p or --tmpdir (#161). mktemp makes a new name in it, so the guard tests that name,
         # the directory, a "/" and the default template of GNU mktemp: the directory itself may hold a git tree.
         f'mdir() {{ istmp "${{1%/}}/tmp.XXXXXXXXXX" || deny "$seg" "{MKTEMP_DIRECTORY_MESSAGE}"; }}',
+        # The flake folder of a nix command has a .git entry, at it or above it (#381).
+        NIX_FLAKE_FOLDER_CHECK,
     ]
 
 
@@ -1288,10 +1348,14 @@ def _command_prefixes() -> str:
         'g=$seg; case "$seg" in "git -C "*) t=${seg#git -C }; g="git ${t#* }" ;; esac; '
         'case "$g" in "direnv exec "*) t=${g#direnv exec }; '
         'case "$t" in *" "*) g=${t#* } ;; *) g="direnv exec" ;; esac ;; esac; '
+        # A nix command whose flake folder has no .git entry copies that folder into the Nix store (#381).
+        "nixck; "
         'case "$g" in "nix develop "*) t=${g#nix develop }; '
         'case "$t" in -*) ;; *) t=${t#* } ;; esac; '
         'case "$t" in "-c "*|"--command "*) g=${t#* } ;; *) g="nix develop" ;; esac ;; esac; '
         f"{_env_test()}"
+        # A nix command can come after env, or after the prefix of nix develop (#381).
+        "nixck; "
         # A compose file is a read. Remove each "-f <file>" and "--file <file>" after "docker compose", as "-C <path>"
         # after "git". "docker compose -f x.yml" with nothing after it becomes "docker compose", which is no gate.
         'case "$g" in "docker compose "*) t=${g#docker compose }; '

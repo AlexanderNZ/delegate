@@ -255,7 +255,10 @@ class Adapter(Protocol):
     adapter whose `seal` takes three arguments serves each workflow with no `verifier-tools`.
 
     `permits` runs the guard of a sealed agent on one command. It gives `None` when the guard permits the command, else
-    the reason of the denial, as text. It reads the files of the seal, so it judges the seal and not the source.
+    the reason of the denial, as text. It reads the files of the seal, so it judges the seal and not the source. `cwd`
+    is the working directory in which the agent runs the command (#381): the engine gives the repository of the run,
+    because a verifier runs each gate in a temporary copy, which is a git tree. With `None`, the guard uses the
+    working directory of the process. An adapter whose guard reads no working directory ignores it.
 
     `agent_paths` gives the paths where the harness looks for the agent file of `agent` for the directory `source`, in
     the order of its search. A caller names them when `seal` finds nothing.
@@ -301,7 +304,7 @@ class Adapter(Protocol):
 
     def seal(self, agent: str, source: Path, into: Path, mcp_tools: tuple[McpTool, ...] = ()) -> SealedAgent | None: ...
 
-    def permits(self, sealed: SealedAgent, command: str) -> str | None: ...
+    def permits(self, sealed: SealedAgent, command: str, cwd: Path | None = None) -> str | None: ...
 
     def activity(self, stream: Path) -> Activity: ...
 

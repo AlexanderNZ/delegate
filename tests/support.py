@@ -380,7 +380,7 @@ class ScriptedAdapter:
         shutil.copyfile(found, sealed)
         return SealedAgent(agent, agent, into, (SealedFile(sealed, hashlib.sha256(sealed.read_bytes()).hexdigest()),), found)
 
-    def permits(self, sealed: SealedAgent, command: str) -> str | None:
+    def permits(self, sealed: SealedAgent, command: str, cwd: Path | None = None) -> str | None:
         """None, or the reason that `denials` gives for `command`."""
         return self.denials.get(command)
 

@@ -990,6 +990,13 @@ def verifier_run_sections(
         f"To prove a test red, use the proof copy `{proof}`. The engine made it before you started: it is a copy of "
         "the tree of this copy, with no `.git` entry, so it is not a git tree, and the guards permit a write in it. "
         f"Go to it with `cd {proof}`, break the check there, and run the test there. Do not make a copy yourself. "
+        # Nix reads a folder with no `.git` entry as a path flake, and copies it whole into the Nix store on each
+        # command, build output included (#381). The verifier guard denies such a command.
+        "The proof copy has no `.git` entry, so Nix copies it whole into the Nix store on each command, build output "
+        "included. To run a gate of the form `nix develop -c <command>` in the proof copy, run "
+        f"`nix develop {copy} -c <command>` there: Nix then reads the flake of this copy, and the command runs on "
+        "the files of the proof copy. Run no other `nix` command in the proof copy. A check that only `nix build` or "
+        "`nix flake check` can show red goes in `unverified`. "
         # The rule of #152 stays for a proof copy that is missing. Then the verifier must not make the red proof in the tree.
         "This rule is binding: if the proof copy is missing, or a step in it is refused or fails, "
         "do not break a check, a test or a file in this copy or in the worktree under review, and do not make the red "

@@ -146,14 +146,16 @@ def denied_agents(events: list[dict[str, object]]) -> set[str]:
     return {str(e["agent"]) for e in events[since + 1 :] if e["event"] == "guard-probe" and e.get("result") == "denied"}
 
 
-def unpermitted_gates(adapter: Adapter, stack: Stack, verifier: SealedAgent) -> list[str]:
+def unpermitted_gates(adapter: Adapter, stack: Stack, verifier: SealedAgent, repo: Path) -> list[str]:
     """One problem text for each gate of `stack` that the guard of the sealed `verifier` does not permit (#296).
 
     The dry run (`cli/setup_check.py`) and the start of a run (`engine.py`) both use it, so they give the same text.
+    The guard checks each gate with `repo` as its working directory (#381): the verifier runs the gate in a temporary
+    copy of the repository, which is a git tree.
     """
     problems: list[str] = []
     for gate in stack.gates:
-        reason = adapter.permits(verifier, gate)
+        reason = adapter.permits(verifier, gate, repo)
         if reason is not None:
             problems.append(f"stack {stack.name}: the verifier {stack.verifier!r} ({verifier.source}) does not permit the gate {gate!r}: {reason}")
     return problems

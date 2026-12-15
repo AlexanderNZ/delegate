@@ -372,10 +372,11 @@ class OpenCodeAdapter:
         paths = [sealed, *(sorted(path for path in skills.rglob("*") if path.is_file()) if skills.is_dir() else [])]
         return SealedAgent(agent, agent, into, tuple(SealedFile(path, hashlib.sha256(path.read_bytes()).hexdigest()) for path in paths), found)
 
-    def permits(self, sealed: SealedAgent, command: str) -> str | None:
+    def permits(self, sealed: SealedAgent, command: str, cwd: Path | None = None) -> str | None:
         """Resolve `command` against the `permission.bash` map of the sealed configuration with the matcher of the validator.
 
         The map permits the command when it resolves to `allow`. An agent with no permission map permits every command.
+        The map reads no working directory, so `cwd` has no effect.
         """
         try:
             entry = _sealed_entry(sealed)

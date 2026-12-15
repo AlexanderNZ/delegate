@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from delegate.definitions.declaration import load_declaration
+from delegate.definitions.declaration import Agent, load_declaration
 from delegate.definitions.render import render_claude_code
 from delegate.definitions.validate import split_frontmatter
 from delegate.shared.tiers import load_tiers
@@ -284,3 +284,104 @@ def test_the_bash_guard_permits_a_temp_write_outside_each_git_tree_when_the_work
         result = _bash(tree, command, shell, cwd=str(outside))
 
         assert result.returncode == 0, (command, result.stderr)
+
+
+# --- Nix in a folder with no .git entry (#381) --------------------------------
+#
+# Nix reads a folder with no .git entry as a path flake, and each nix command there copies the whole folder into the
+# Nix store, build output included. The guard denies a nix command whose flake folder has no .git entry, at it or
+# above it. `nix develop <git tree> -c <command>` evaluates the flake of the git tree and runs the command in the
+# working directory, so it stays permitted. No case runs nix: the guard reads the command as text.
+
+#: The gates of a Rust repository, as a declaration lists them. "cargo test" is the gate that `nix develop -c` runs.
+NIX_GATES = ["nix develop -c cargo test", "cargo test", "nix flake check"]
+
+
+def _nix_hook() -> str:
+    [verifier] = [
+        text for name, text in render_claude_code(
+            Agent(key="rust", description="Rust work.", gate_commands=NIX_GATES), load_tiers()
+        ).items() if name.endswith("-verifier.md")
+    ]
+    fm, _body, err = split_frontmatter(verifier)
+    assert err is None, err
+    [entry] = [e for e in fm["hooks"]["PreToolUse"] if e["matcher"] == "Bash"]
+    return entry["hooks"][0]["command"]
+
+
+NIX_HOOK = _nix_hook()
+
+
+def _nix_bash(tree: Tree, command: str, cwd: Path, shell: str = "bash"):
+    argv, executable = [shutil.which(shell) or shell, "-c", NIX_HOOK], None
+    if shell == "/bin/sh" and sys.platform != "darwin":
+        argv[0], executable = "sh", shutil.which("bash")
+    return subprocess.run(
+        argv, executable=executable, input=_payload("Bash", {"command": command}, str(cwd)), capture_output=True,
+        text=True, env=tree.env(), cwd=tree.base,
+    )
+
+
+def _no_git_copy(tree: Tree) -> Path:
+    """A copy of the worktree with a flake.nix and no .git entry, as the proof copy of a run."""
+    copy = tree.base / "delegate-verify-x" / "proof"
+    shutil.copytree(tree.worktree, copy, ignore=shutil.ignore_patterns(".git"))
+    (copy / "flake.nix").write_text("{ outputs = _: { }; }\n")
+    return copy
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "nix develop -c cargo test",
+        "nix flake check",
+        "nix build",
+        "nix develop . -c cargo test",
+        "nix develop path:. -c cargo test",
+        "env -u X nix develop -c cargo test",
+    ],
+)
+def test_the_bash_guard_denies_a_nix_command_in_a_folder_with_no_git_entry(tree, shell, command):
+    copy = _no_git_copy(tree)
+
+    result = _nix_bash(tree, command, copy, shell)
+
+    assert result.returncode == 2, (command, result.stderr)
+    assert f"[{command}]" in result.stderr, result.stderr
+    assert "nix develop <git tree> -c" in result.stderr, result.stderr
+    assert "no .git entry" in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_bash_guard_denies_a_nix_command_after_a_cd_to_a_folder_with_no_git_entry(tree, shell):
+    copy = _without_private(str(_no_git_copy(tree)))
+    command = f"cd {copy} && nix develop -c cargo test"
+
+    result = _nix_bash(tree, command, tree.worktree, shell)
+
+    assert result.returncode == 2, result.stderr
+    assert "[nix develop -c cargo test]" in result.stderr, result.stderr
+    assert "nix develop <git tree> -c" in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_bash_guard_permits_nix_develop_with_a_git_tree_from_a_folder_with_no_git_entry(tree, shell):
+    copy = _no_git_copy(tree)
+    main = tree.base / "main"
+    # main has a .git directory; the worktree has a .git file.
+    for flake in (main, tree.worktree):
+        command = f"nix develop {_without_private(str(flake))} -c cargo test"
+
+        result = _nix_bash(tree, command, copy, shell)
+
+        assert result.returncode == 0, (command, result.stderr)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("command", ["nix develop -c cargo test", "nix flake check", "env -u X nix develop -c cargo test"])
+def test_the_bash_guard_permits_a_nix_gate_in_a_git_tree(tree, shell, command):
+    for cwd in (tree.worktree, tree.worktree / "src"):
+        result = _nix_bash(tree, command, cwd, shell)
+
+        assert result.returncode == 0, (command, cwd, result.stderr)

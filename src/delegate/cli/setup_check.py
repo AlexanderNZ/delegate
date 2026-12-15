@@ -111,5 +111,5 @@ def _stack_problems(name: str, adapter: Adapter, stack: Stack, repo: Path, scrat
         else:
             sealed[agent] = found
     if stack.verifier in sealed:
-        problems.extend(unpermitted_gates(adapter, stack, sealed[stack.verifier]))
+        problems.extend(unpermitted_gates(adapter, stack, sealed[stack.verifier], repo))
     return problems, sealed.get(stack.verifier)

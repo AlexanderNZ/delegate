@@ -1003,7 +1003,7 @@ def _execute(
         on_start(run_id, journal.path)
     if broken is not None:
         journal.append("lock-broken", run_id=broken.run_id, pid=broken.pid)
-    _check_gates_permitted(adapter, journal, workflow)
+    _check_gates_permitted(adapter, journal, workflow, run.repo)
     _probe_guards(run, journal)
     built, failed, failures, skipped = progress.built, progress.failed, progress.failures, progress.skipped
     retried_reason, before = _prepare_resume(workflow, order, progress, plan)
@@ -1294,7 +1294,7 @@ def _seal_agents(adapter: Adapter, repo: Path, run_dir: Path, workflow: Workflow
         raise EngineError(f"the agents of the run cannot be sealed: {error}") from None
 
 
-def _check_gates_permitted(adapter: Adapter, journal: Journal, workflow: Workflow) -> None:
+def _check_gates_permitted(adapter: Adapter, journal: Journal, workflow: Workflow, repo: Path) -> None:
     """End the run before its first agent session when the verifier of a stack does not permit a gate of the stack (#296).
 
     It is the check of the dry run (`unpermitted_gates`), applied to the sealed verifier of the record of seals. It
@@ -1309,7 +1309,7 @@ def _check_gates_permitted(adapter: Adapter, journal: Journal, workflow: Workflo
     for stack in workflow.stacks.values():
         sealed, _change = check_agent(recorded, stack.verifier)
         if sealed is not None:
-            problems.extend(unpermitted_gates(adapter, stack, sealed))
+            problems.extend(unpermitted_gates(adapter, stack, sealed, repo))
     if problems:
         journal.append(SETUP_PROBLEM, problems=problems)
         raise EngineError("; ".join(problems))
