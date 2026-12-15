@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from delegate.definitions.validate import opencode_bash_action, split_frontmatter
+from tests.support import git
 
 ROOT = Path(__file__).resolve().parents[1]
 DELEGATION_DOC = ROOT / "docs" / "agents" / "delegation.md"
@@ -76,8 +77,9 @@ def _claude_guard() -> str:
     return entry["hooks"][0]["command"]
 
 
-def _run(hook: str, command: str, shell: str) -> subprocess.CompletedProcess:
-    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+def _run(hook: str, command: str, shell: str, cwd: Path) -> subprocess.CompletedProcess:
+    """Run the guard on `command`. `cwd` goes in the hook input, as the harness gives the working directory."""
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)})
     argv, executable = [shutil.which(shell) or shell, "-c", hook], None
     if shell == "/bin/sh" and sys.platform != "darwin":
         argv[0], executable = "sh", shutil.which("bash")
@@ -86,8 +88,11 @@ def _run(hook: str, command: str, shell: str) -> subprocess.CompletedProcess:
 
 @pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.parametrize("gate", GATES)
-def test_the_committed_claude_code_verifier_permits_each_gate_of_the_document(gate, shell):
-    r = _run(_claude_guard(), gate, shell)
+def test_the_committed_claude_code_verifier_permits_each_gate_of_the_document(gate, shell, tmp_path):
+    # The verifier runs the gates in a copy of the repository that is a git tree, so the hook input gives one (#381).
+    # Without it, a nix gate depends on the directory of pytest, which in a Nix build has no .git entry.
+    git(tmp_path, "init", "-q")
+    r = _run(_claude_guard(), gate, shell, tmp_path)
     assert r.returncode == 0, (shell, gate, r.stderr)
 
 

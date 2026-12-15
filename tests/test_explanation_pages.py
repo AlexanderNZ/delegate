@@ -312,6 +312,7 @@ LIMIT_PHRASES = [
     "subcommand rule",
     "allows no `getonlycommands`",
     "no `nix develop` rule",
+    "a `nix` command in a folder with no `.git` entry",
     "does not divide a compound command",
     "cannot deny each redirection",
     "no `git grep` rule",

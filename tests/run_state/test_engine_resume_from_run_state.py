@@ -59,7 +59,7 @@ def test_a_resume_after_a_crash_that_came_after_a_plan_change_of_a_skipped_ticke
     repo, run_id = a_run_that_did_not_reach_b(tmp_path, capsys, scripted)
     (repo / "workflow.toml").write_text(HEAD + ticket("a") + CHANGED_B)
 
-    def crash_at_the_setup_check(sealed, command):
+    def crash_at_the_setup_check(sealed, command, cwd=None):
         raise RuntimeError("the process crashed")
 
     # The setup check runs after the `plan-change` and before the first step of the resume.
@@ -84,7 +84,7 @@ def test_a_resume_after_a_pause_that_came_after_the_unskip_of_a_changed_ticket_b
     repo, run_id = a_run_that_did_not_reach_b(tmp_path, capsys, scripted)
     (repo / "workflow.toml").write_text(HEAD + ticket("a") + CHANGED_B)
 
-    def pause_at_the_setup_check(sealed, command):
+    def pause_at_the_setup_check(sealed, command, cwd=None):
         assert pause(repo, capsys, run_id)[0] == 0
 
     # The pause request comes before the first step of the resume, so the run pauses before the step of b, after its `unskip`.

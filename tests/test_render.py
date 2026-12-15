@@ -21,6 +21,7 @@ from delegate.definitions.guard import (
 from delegate.definitions.render import render_claude_code
 from delegate.shared.tiers import load_tiers
 from delegate.definitions.validate import opencode_bash_action, split_frontmatter
+from tests.support import git
 
 
 def _fm(path):
@@ -69,7 +70,7 @@ def test_claude_code_verifier_is_read_only_and_shares_skills(rendered):
     assert "blind" in body
 
 
-def test_claude_code_verifier_bash_carries_the_guard_hook(rendered):
+def test_claude_code_verifier_bash_carries_the_guard_hook(rendered, git_tree):
     # The verifier must be able to run the gates. Bash without the guard
     # gives it a full shell, so the hook and the tool arrive together.
     ver, _ = _fm(rendered / "claude-code" / "java-spring-verifier.md")
@@ -81,9 +82,9 @@ def test_claude_code_verifier_bash_carries_the_guard_hook(rendered):
     assert VERIFIER_GUARD_MARKER in VERIFIER_BASH_HOOK
     # The example declares gate commands, so its guard permits them and still
     # denies a write. The global list holds no build tool (ADR 0004).
-    assert _run_guard("./gradlew test --info", hook=command).returncode == 0
-    assert _run_guard("nix flake check", hook=command).returncode == 2
-    assert _run_guard("git commit -m x", hook=command).returncode == 2
+    assert _run_guard("./gradlew test --info", hook=command, cwd=git_tree).returncode == 0
+    assert _run_guard("nix flake check", hook=command, cwd=git_tree).returncode == 2
+    assert _run_guard("git commit -m x", hook=command, cwd=git_tree).returncode == 2
 
 
 def test_opencode_files_carry_tier_model_and_permissions(rendered, tiers):
@@ -278,10 +279,21 @@ def _hook_for(command: str) -> str:
     return GATED_HOOK if any(w in command for w in _GATED_WORDS) else VERIFIER_BASH_HOOK
 
 
+@pytest.fixture
+def git_tree(tmp_path) -> Path:
+    """A real git tree. A nix command runs in it, so the flake folder has a .git entry, as in a proof copy (#381)."""
+    git(tmp_path, "init", "-q")
+    return tmp_path
+
+
 def _run_guard(
-    command: str, env: dict | None = None, shell: str = "bash", hook: str = VERIFIER_BASH_HOOK
+    command: str, env: dict | None = None, shell: str = "bash", hook: str = VERIFIER_BASH_HOOK, cwd: Path | None = None
 ) -> subprocess.CompletedProcess:
-    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    """Run the guard on `command`. `cwd` goes in the hook input, as the harness gives the working directory."""
+    body = {"tool_name": "Bash", "tool_input": {"command": command}}
+    if cwd is not None:
+        body["cwd"] = str(cwd)
+    payload = json.dumps(body)
     argv, executable = [shutil.which(shell) or shell, "-c", hook], None
     if shell == "/bin/sh" and sys.platform != "darwin":
         # macOS /bin/sh and NixOS /bin/sh are both bash run as `sh`. The Linux
@@ -628,7 +640,7 @@ def test_git_dash_c_does_not_open_a_path_shaped_hole(shell):
 
 
 @pytest.mark.parametrize("shell", GUARD_SHELLS)
-def test_nix_develop_dash_c_reaches_the_read_list_and_no_further(shell):
+def test_nix_develop_dash_c_reaches_the_read_list_and_no_further(shell, git_tree):
     # A repository with a flake dev shell runs its gates as
     # "nix develop -c <command>". The guard removes "nix develop [flake-ref] -c"
     # and tests the rest against the same tables, so a write stays denied.
@@ -640,7 +652,7 @@ def test_nix_develop_dash_c_reaches_the_read_list_and_no_further(shell):
         "nix develop -c cp /tmp/a /tmp/b",
         "nix develop -c mkdir /tmp/x",
     ):
-        r = _run_guard(command, shell=shell, hook=_hook_for(command))
+        r = _run_guard(command, shell=shell, hook=_hook_for(command), cwd=git_tree)
         assert r.returncode == 0, (shell, command, r.stdout, r.stderr)
     for command in (
         "nix develop -c git push",
@@ -648,13 +660,13 @@ def test_nix_develop_dash_c_reaches_the_read_list_and_no_further(shell):
         "nix develop -c cp /tmp/a /Users/x",
         "nix develop -c curl https://example.com",
     ):
-        r = _run_guard(command, shell=shell)
+        r = _run_guard(command, shell=shell, cwd=git_tree)
         assert r.returncode == 2, (shell, command, r.stdout)
         assert command in r.stderr, (shell, r.stderr)
 
 
 @pytest.mark.parametrize("shell", GUARD_SHELLS)
-def test_nix_develop_opens_no_shell_and_takes_no_flag(shell):
+def test_nix_develop_opens_no_shell_and_takes_no_flag(shell, git_tree):
     # Without -c, nix develop starts an interactive shell. A flag before -c can
     # write: --profile writes a symlink, and --build runs build phases in the
     # working directory. Only a flake reference may come before -c.
@@ -667,11 +679,11 @@ def test_nix_develop_opens_no_shell_and_takes_no_flag(shell):
         "nix develop .#ci --impure -c ls",
         "nix developer -c ls",
     ):
-        assert _run_guard(command, shell=shell).returncode == 2, (shell, command)
+        assert _run_guard(command, shell=shell, cwd=git_tree).returncode == 2, (shell, command)
 
 
 @pytest.mark.parametrize("shell", GUARD_SHELLS)
-def test_a_tab_does_not_hide_a_word_from_a_prefix_strip(shell):
+def test_a_tab_does_not_hide_a_word_from_a_prefix_strip(shell, git_tree):
     # The prefix strips cut at a space. A tab between words must not hide a
     # flag before -c, or a write after git -C <path>. A review found this gap.
     for command in (
@@ -679,7 +691,7 @@ def test_a_tab_does_not_hide_a_word_from_a_prefix_strip(shell):
         "git -C /tmp/x\tpush diff",
         "direnv exec .\tgit push",
     ):
-        assert _run_guard(command, shell=shell).returncode == 2, (shell, command)
+        assert _run_guard(command, shell=shell, cwd=git_tree).returncode == 2, (shell, command)
 
 
 # --- A separator inside quotes (issue #73) ----------------------------------

@@ -11,6 +11,7 @@ import json
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 import yaml
@@ -19,6 +20,7 @@ from delegate.definitions.declaration import Agent, parse_declaration
 from delegate.definitions.guard import VERIFIER_BASH_HOOK
 from delegate.definitions.render import render_claude_code, render_opencode
 from delegate.definitions.validate import opencode_bash_action, split_frontmatter
+from tests.support import git
 
 SHELLS = ("bash", "/bin/sh")
 GATES = ["npm test", "npx vitest", "dotnet test"]
@@ -30,12 +32,23 @@ def _guard_of(files: dict[str, str], name: str) -> str:
     return fm["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 
 
-def _run(hook: str, command: str, shell: str = "bash") -> subprocess.CompletedProcess:
-    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+def _run(hook: str, command: str, shell: str = "bash", cwd: Path | None = None) -> subprocess.CompletedProcess:
+    """Run the guard on `command`. `cwd` goes in the hook input, as the harness gives the working directory."""
+    body = {"tool_name": "Bash", "tool_input": {"command": command}}
+    if cwd is not None:
+        body["cwd"] = str(cwd)
+    payload = json.dumps(body)
     argv, executable = [shutil.which(shell) or shell, "-c", hook], None
     if shell == "/bin/sh" and sys.platform != "darwin":
         argv[0], executable = "sh", shutil.which("bash")
     return subprocess.run(argv, executable=executable, input=payload, capture_output=True, text=True)
+
+
+@pytest.fixture
+def git_tree(tmp_path) -> Path:
+    """A real git tree. A nix command runs in it, so the flake folder has a .git entry, as in a proof copy (#381)."""
+    git(tmp_path, "init", "-q")
+    return tmp_path
 
 
 @pytest.fixture
@@ -99,7 +112,7 @@ def test_a_gate_command_that_opens_a_write_is_refused(bad):
 
 
 @pytest.mark.parametrize("shell", SHELLS)
-def test_the_verifier_runs_its_repository_gates(web, shell):
+def test_the_verifier_runs_its_repository_gates(web, shell, git_tree):
     hook = _guard_of(web[0], "web-verifier.md")
     for command in (
         "npm test",
@@ -110,7 +123,7 @@ def test_the_verifier_runs_its_repository_gates(web, shell):
         "direnv exec . npx vitest",
         "cp -R /repo /tmp/proof && cd /tmp/proof && npm test",
     ):
-        r = _run(hook, command, shell)
+        r = _run(hook, command, shell, cwd=git_tree)
         assert r.returncode == 0, (shell, command, r.stderr)
 
 
@@ -148,7 +161,7 @@ def test_each_gate_command_of_a_declaration_still_passes(docs, shell):
 
 
 @pytest.mark.parametrize("shell", SHELLS)
-def test_an_exact_gate_opens_only_that_exact_command(docs, shell):
+def test_an_exact_gate_opens_only_that_exact_command(docs, shell, git_tree):
     hook = _guard_of(docs[0], "docs-verifier.md")
     for command in (
         'uvx "zensical==$(rm -rf src)" build --strict',
@@ -159,7 +172,7 @@ def test_an_exact_gate_opens_only_that_exact_command(docs, shell):
         "echo $(cat .zensical-version)",
         "uvx `rm -rf src`",
     ):
-        r = _run(hook, command, shell)
+        r = _run(hook, command, shell, cwd=git_tree)
         assert r.returncode == 2, (shell, command, r.stdout)
 
 
