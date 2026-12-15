@@ -286,13 +286,28 @@ def git_tree(tmp_path) -> Path:
     return tmp_path
 
 
+#: The default working directory of `_run_guard`: one real git tree for the
+#: module. The harness gives the working directory of the verifier, which is
+#: in a git tree. Without it, the hook uses the directory of pytest, and a
+#: relative write target such as `src` counts from there. When that directory
+#: has no .git entry and is in a temp directory, the guard permits the write.
+_GUARD_TREE: list[Path] = []
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _guard_tree(tmp_path_factory):
+    tree = tmp_path_factory.mktemp("guard-tree")
+    git(tree, "init", "-q")
+    _GUARD_TREE[:] = [tree]
+
+
 def _run_guard(
     command: str, env: dict | None = None, shell: str = "bash", hook: str = VERIFIER_BASH_HOOK, cwd: Path | None = None
 ) -> subprocess.CompletedProcess:
-    """Run the guard on `command`. `cwd` goes in the hook input, as the harness gives the working directory."""
+    """Run the guard on `command`. `cwd` goes in the hook input, as the harness gives the working directory.
+    With no `cwd`, the working directory is the git tree of the module."""
     body = {"tool_name": "Bash", "tool_input": {"command": command}}
-    if cwd is not None:
-        body["cwd"] = str(cwd)
+    body["cwd"] = str(cwd if cwd is not None else _GUARD_TREE[0])
     payload = json.dumps(body)
     argv, executable = [shutil.which(shell) or shell, "-c", hook], None
     if shell == "/bin/sh" and sys.platform != "darwin":
