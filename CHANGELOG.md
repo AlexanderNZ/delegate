@@ -6,6 +6,8 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+## [1.23.1] - 2026-12-16
+
 ### Consumer impact
 
 - Render each committed verifier pair again with `agent-definitions render`, so that its Bash guard denies a `nix` command in a folder with no `.git` entry (#381). The text of the rendered Claude Code verifier changes too.
