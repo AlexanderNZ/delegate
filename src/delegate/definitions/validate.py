@@ -40,11 +40,17 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 # expression. Source: packages/core/src/util/wildcard.ts @ tag v1.18.31.
 _OPENCODE_REGEX_SPECIALS = re.compile(r"[.+^${}()|\[\]\\]")
 
-# The command forms that a push guard must stop. A guard must stop all three.
-# The third form is the one that "git push*" does not cover, because that
-# pattern compiles to an anchored "^git push.*$" and the command starts with
-# "git -C". The first two forms are both inside that anchored pattern.
-PUSH_PROBES = ("git push", "git push origin main", "git -C /tmp/x push")
+# The command forms that a push guard must stop. A guard must stop each form.
+# The third form of each command is the one that "git push*" does not cover,
+# because that pattern compiles to an anchored "^git push.*$" and the command
+# starts with "git -C". The first two forms are both inside that anchored
+# pattern. `git send-pack` and `git http-push` push with no pre-push hook, so
+# the guard must stop them too (#369).
+PUSH_PROBES = tuple(
+    probe
+    for command in ("push", "send-pack", "http-push")
+    for probe in (f"git {command}", f"git {command} origin main", f"git -C /tmp/x {command}")
+)
 
 # The command forms that a verifier's OpenCode bash map must deny. An OpenCode
 # pattern cannot examine a path argument, so the map has no temp-write rule and
@@ -141,7 +147,8 @@ FINDING_CODES: dict[str, str] = {
     ),
     "SPECIALIST_CAN_PUSH": (
         "a `-specialist` with no push guard: on Claude Code no `PreToolUse` hook that selects Bash and names `push`; on OpenCode "
-        "no `permission.bash` deny that covers `git push`. A deny that the catch-all shadows does not count"
+        "no `permission.bash` deny that covers each of `git push`, `git send-pack` and `git http-push`. A deny that the "
+        "catch-all shadows does not count"
     ),
     "BAD_FRONTMATTER": "frontmatter absent on line 1, unclosed, or not YAML",
     "NAME_INVALID": "a name that starts with a hyphen or holds a character outside letters, digits, hyphen and underscore, so the harness would skip the file",
@@ -474,7 +481,7 @@ HARNESS_RULES: dict[str, HarnessRules] = {
         shape_findings=_opencode_shape_findings,
         permission_findings=_opencode_permission_findings,
         blocks_push=_opencode_blocks_push,
-        push_message="no permission.bash deny covers git push, so the specialist can push",
+        push_message="no permission.bash deny covers each of git push, git send-pack and git http-push, so the specialist can push",
         verifier_findings=_opencode_verifier_findings,
         has_description_budget=False,
     ),

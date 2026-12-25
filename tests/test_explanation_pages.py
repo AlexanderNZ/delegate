@@ -320,6 +320,7 @@ LIMIT_PHRASES = [
     "read order",
     "turn cap",
     "a `nix` command in a folder with no `.git` entry",
+    "the control against a push",
 ]
 
 

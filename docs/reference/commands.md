@@ -399,7 +399,7 @@ Each list keeps the order of the declaration. Each entry is the words of the com
 | `VERIFIER_BASH_UNGUARDED` | a Claude Code verifier lists `Bash` with no `PreToolUse` hook on Bash whose command carries `# agent-definitions:verifier-guard` |
 | `RULE_SHADOWED` | an OpenCode permission rule placed before `"*"` in the same map; the last matching rule wins, so it does nothing |
 | `VERIFIER_NOT_READONLY` | a Claude Code verifier with no `tools` allowlist; an OpenCode verifier whose first rule is not `"*": deny` |
-| `SPECIALIST_CAN_PUSH` | a `-specialist` with no push guard: on Claude Code no `PreToolUse` hook that selects Bash and names `push`; on OpenCode no `permission.bash` deny that covers `git push`. A deny that the catch-all shadows does not count |
+| `SPECIALIST_CAN_PUSH` | a `-specialist` with no push guard: on Claude Code no `PreToolUse` hook that selects Bash and names `push`; on OpenCode no `permission.bash` deny that covers each of `git push`, `git send-pack` and `git http-push`. A deny that the catch-all shadows does not count |
 | `BAD_FRONTMATTER` | frontmatter absent on line 1, unclosed, or not YAML |
 | `NAME_INVALID` | a name that starts with a hyphen or holds a character outside letters, digits, hyphen and underscore, so the harness would skip the file |
 | `MISSING_NAME` | a Claude Code file with no name; the harness treats it as documentation |

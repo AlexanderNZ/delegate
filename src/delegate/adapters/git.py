@@ -14,7 +14,8 @@ its directory (issue #30). The copy gets the setting in its own repository,
 which no other directory shares.
 
 A worktree gets its settings (`core.fsmonitor=false`, and the `core.hooksPath`
-of the push guard) in a file of its own, `delegate.config` in the git directory
+and the push address `url.delegate-push-refused:.pushInsteadOf` of the push
+guard) in a file of its own, `delegate.config` in the git directory
 of the worktree (`.git/worktrees/<name>/`). The backend writes the file itself, in one step and with no git process (#348), and
 it asks git to write a file that it did not write. The backend writes no `includeIf`
 section to the configuration of the repository: Claude Code refuses each
@@ -166,8 +167,18 @@ def _worktree_git_dir(worktree: Path) -> Path:
     return Path(_git(worktree, "rev-parse", "--absolute-git-dir")).resolve()
 
 
-# The settings that the backend writes to the include file, in the order of the file, with the name that the file shows.
-_SETTING_NAMES: dict[str, str] = {"core.fsmonitor": "fsmonitor", "core.hookspath": "hooksPath"}
+# The address that each push from a worktree goes to after `refuse_pushes` (#369). Git reads `<this><URL>` as an ssh
+# URL of the host `delegate-push-refused`: the ssh command of an agent session refuses each push, and the name of a host
+# that does not resolve stops a push from a process with another ssh command.
+PUSH_REFUSED_URL: str = "delegate-push-refused:"
+
+# The settings that the backend writes to the include file, in the order of the file: the key as git gives it (in lower
+# case), with the section and the name that the file shows.
+_SETTINGS: dict[str, tuple[str, str]] = {
+    "core.fsmonitor": ("core", "fsmonitor"),
+    "core.hookspath": ("core", "hooksPath"),
+    f"url.{PUSH_REFUSED_URL}.pushinsteadof": (f'url "{PUSH_REFUSED_URL}"', "pushInsteadOf"),
+}
 
 # A value that needs no quotes in a git configuration file.
 _PLAIN_VALUE = re.compile(r"[A-Za-z0-9_./:@+-]+")
@@ -214,13 +225,21 @@ def _read_settings(file: Path) -> dict[str, str] | None:
     except (OSError, UnicodeDecodeError):
         return None
     settings: dict[str, str] = {}
+    sections = {section.lower() for section, _ in _SETTINGS.values()}
+    section = None
     for line in text.splitlines():
         line = line.strip()
-        if not line or line.lower() == "[core]":
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].lower()
+            if section not in sections:
+                return None
             continue
         name, equals, raw = line.partition(" = ")
-        key, value = f"core.{name.lower()}", _unquote_value(raw)
-        if not equals or key not in _SETTING_NAMES or value is None:
+        value = _unquote_value(raw)
+        key = next((k for k, (s, n) in _SETTINGS.items() if s.lower() == section and n.lower() == name.lower()), None)
+        if not equals or key is None or value is None:
             return None
         settings[key] = value
     return settings
@@ -241,7 +260,10 @@ def _write_settings(repo: Path, git_dir: Path, settings: dict[str, str]) -> None
     wanted = {**found, **{key.lower(): value for key, value in settings.items()}}
     if wanted == found and file.exists():
         return
-    lines = ["[core]"] + [f"\t{name} = {_quote_value(wanted[key])}" for key, name in _SETTING_NAMES.items() if key in wanted]
+    lines: list[str] = []
+    for section in dict.fromkeys(section for section, _ in _SETTINGS.values()):
+        entries = [f"\t{name} = {_quote_value(wanted[key])}" for key, (s, name) in _SETTINGS.items() if s == section and key in wanted]
+        lines += [f"[{section}]", *entries] if entries else []
     temporary = file.with_name(f"{file.name}.{os.getpid()}")
     temporary.write_text("\n".join(lines) + "\n")
     os.replace(temporary, file)
@@ -556,6 +578,12 @@ class GitVersionControl:
 
     def use_hooks_directory(self, repo: Path, worktree: Path, hooks: Path) -> None:
         _set_worktree_setting(repo, _worktree_git_dir(worktree), "core.hooksPath", str(hooks))
+
+    def refuse_pushes(self, repo: Path, worktree: Path) -> None:
+        # An empty prefix matches each URL, so each push URL that git makes from a remote or from the command line
+        # starts with PUSH_REFUSED_URL. A longer `pushInsteadOf` prefix of the user wins, and an explicit
+        # `remote.<name>.pushurl` is not rewritten (git-config(1)).
+        _set_worktree_setting(repo, _worktree_git_dir(worktree), f"url.{PUSH_REFUSED_URL}.pushInsteadOf", "")
 
     def worktree_environment(self, worktree: Path) -> dict[str, str]:
         git_dir = _worktree_git_dir(worktree)

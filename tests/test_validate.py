@@ -438,12 +438,33 @@ def test_opencode_guard_accepts_a_different_spelling_of_the_push_pattern(rendere
         p,
         lambda fm: fm.__setitem__(
             "permission",
-            {"bash": {"*": "allow", "git push *": "deny", "git -C * push *": "deny"}},
+            {
+                "bash": {
+                    "*": "allow", "git push *": "deny", "git -C * push *": "deny", "git send-pack *": "deny",
+                    "git -C * send-pack *": "deny", "git http-push *": "deny", "git -C * http-push *": "deny",
+                },
+            },
         ),
     )
     codes = _codes(validate_opencode_dir(rendered / "opencode", tiers))
     assert codes == []
     assert "SPECIALIST_CAN_PUSH" not in codes
+
+
+@pytest.mark.parametrize("command", ["send-pack", "http-push"])
+def test_opencode_specialist_that_denies_git_push_but_not_another_git_command_that_pushes_can_push(rendered, tiers, command):
+    # `git send-pack` and `git http-push` push with no pre-push hook (#369). The map of the renderer denies both.
+    p = rendered / "opencode" / "java-spring-specialist.md"
+
+    def drop_the_denies_of(fm):
+        bash = fm["permission"]["bash"]
+        for pattern in [key for key in bash if command in key]:
+            del bash[pattern]
+
+    _edit_frontmatter(p, drop_the_denies_of)
+    f = validate_opencode_dir(rendered / "opencode", tiers)
+    assert [(x.code, x.file) for x in f] == [("SPECIALIST_CAN_PUSH", "java-spring-specialist.md")]
+    assert f"git {command}" in f[0].message
 
 
 def test_opencode_deny_on_a_different_git_command_is_not_a_push_guard(rendered, tiers):

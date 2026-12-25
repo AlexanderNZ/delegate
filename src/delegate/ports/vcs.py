@@ -292,6 +292,15 @@ class VersionControl(Protocol):
         """
         ...
 
+    def refuse_pushes(self, repo: Path, worktree: Path) -> None:
+        """Keep the setting that sends each push from `worktree` to an address that refuses it, and for no other checkout (#369).
+
+        The setting holds for each spelling of the push command, and for a destination that the command names, because
+        the tool applies it to each push address. The port writes the setting to the same file of the worktree as
+        `use_hooks_directory`, and it takes effect for a process that gets `worktree_environment(worktree)`.
+        """
+        ...
+
     def worktree_environment(self, worktree: Path) -> dict[str, str]:
         """The environment entries that make the settings of `worktree` hold for a process that the engine starts for it (#221).
 

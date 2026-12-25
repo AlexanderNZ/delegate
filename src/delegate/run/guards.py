@@ -8,7 +8,18 @@ The push guard sets the hooks directory of one worktree, and of no other checkou
 The directory that it names holds a `pre-push` hook that
 refuses every push, and a wrapper for each other hook of the repository, so
 those hooks still run in the worktree. It does not stop a push with the
-`--no-verify` option, which skips every `pre-push` hook.
+`--no-verify` option, which skips every `pre-push` hook. The hook is a first
+line, and so is the push guard of the harness (#369, ADR 0010).
+
+The push guard also sends each push from the worktree to an address that
+refuses it (`refuse_pushes` of the port), and it writes an ssh command, `ssh` in
+the same directory, that connects only to fetch. `push_guard_environment` gives
+the entry that makes each git process of an agent session use that command. So
+a push over ssh stops in the ssh command, whatever the spelling of the git
+command, the destination and the repository: `--no-verify`, a hooks setting on
+the command line, `git send-pack` and `git-push` from the exec path do not
+change it. A process can still remove the entry from its own environment, and
+the ADR names this limit.
 
 The hotspot guard compares the changed paths of a worktree with the hotspot
 patterns of the stack. A pattern that ends with `/` names a directory and
@@ -41,6 +52,33 @@ from ..ports.vcs import VcsError, VersionControl
 PRE_PUSH_HOOK: str = """\
 #!/bin/sh
 echo "delegate: push refused: an engine worktree never pushes; the coordinator pushes" >&2
+exit 1
+"""
+
+
+# The name of the ssh command in the hooks directory of a worktree. Git reads the variant of an ssh command from the
+# last part of its path, and `ssh` gives the options of OpenSSH, so the command takes the arguments that ssh takes.
+SSH_COMMAND_NAME: str = "ssh"
+
+# The ssh command of `install_push_guard`. Its last argument is the remote command. It runs ssh only for a remote
+# command that fetches: `git-upload-pack` or `git-upload-archive`, with the path of the repository in single quotes, as
+# git writes it. It refuses a remote command with a separator, a substitution, a redirection or a new line, so that no
+# second command can follow. It runs the ssh command that git runs for the engine: `{command}` (the `GIT_SSH_COMMAND` of
+# the engine), else `core.sshCommand`, else `GIT_SSH`, else ssh.
+_SSH_COMMAND: str = """\
+#!/bin/sh
+# delegate (#369): the ssh command of each agent session of a ticket. It connects only to fetch.
+for request do :; done
+case $request in
+*[';&|$`<>()']*|*'
+'*) ;;
+"git-upload-pack '"*|"git upload-pack '"*|"git-upload-archive '"*|"git upload-archive '"*)
+    command={command}
+    [ -n "$command" ] || command=$(git config --get core.sshCommand) || command=
+    [ -n "$command" ] && exec sh -c "$command \\"\\$@\\"" "$command" "$@"
+    exec "${{GIT_SSH:-ssh}}" "$@" ;;
+esac
+echo "delegate: push refused: an agent session of the engine never pushes; the coordinator pushes" >&2
 exit 1
 """
 
@@ -120,8 +158,21 @@ def install_push_guard(vcs: VersionControl, repo: Path, worktree: Path, hooks_di
     pre_push = hooks_dir / "pre-push"
     pre_push.write_text(PRE_PUSH_HOOK)
     pre_push.chmod(0o755)
+    ssh = hooks_dir / SSH_COMMAND_NAME
+    ssh.write_text(_SSH_COMMAND.format(command=shlex.quote(os.environ.get("GIT_SSH_COMMAND", ""))))
+    ssh.chmod(0o755)
     with _vcs_errors():
         vcs.use_hooks_directory(repo, worktree, hooks_dir)
+        vcs.refuse_pushes(repo, worktree)
+
+
+def push_guard_environment(hooks_dir: Path) -> dict[str, str]:
+    """The environment entry that makes each git process of an agent session use the ssh command of `install_push_guard` (#369).
+
+    The entry holds in each repository, not only in the worktree, so a push over ssh from the main checkout stops too.
+    A process that does not get the entry, for example a gate, uses the ssh command of the engine.
+    """
+    return {"GIT_SSH_COMMAND": shlex.quote(str(hooks_dir / SSH_COMMAND_NAME))}
 
 
 def _matches(path: str, pattern: str) -> bool:

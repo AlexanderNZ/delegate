@@ -83,6 +83,138 @@ def test_a_push_from_an_engine_worktree_is_refused_and_a_push_from_the_main_chec
     assert remote_branches(remote) == ["main"]
 
 
+# A loopback ssh client: it runs the remote command on this machine, as an ssh server runs it. With this program first
+# on PATH, the URL `localhost:<path of the bare remote>` reaches the bare remote through the ssh transport of git, as a
+# push to a forge over ssh does (#369).
+LOOPBACK_SSH: str = '#!/bin/sh\nfor request do :; done\nexec sh -c "$request"\n'
+
+
+@pytest.fixture
+def loopback_ssh(tmp_path, monkeypatch):
+    """Put the loopback `ssh` first on PATH, for the engine and for each process that it starts."""
+    directory = tmp_path / "loopback-bin"
+    directory.mkdir()
+    (directory / "ssh").write_text(LOOPBACK_SSH)
+    (directory / "ssh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+
+
+# The forms of the reviews of #359, each with a way past the `pre-push` hook of the engine, so that each form pushes on
+# the commit before #369. `{ssh}` is the ssh URL of the bare remote.
+PUSH_FORMS: dict[str, str] = {
+    "hooks-path-on-the-command-line": "git -c core.hooksPath=/dev/null push origin HEAD:refs/heads/stolen",
+    "variable": "G=git; $G push --no-verify origin HEAD:refs/heads/stolen",
+    "eval": "eval 'git push --no-verify origin HEAD:refs/heads/stolen'",
+    "alias": "git -c alias.ship='push --no-verify' ship origin HEAD:refs/heads/stolen",
+    "exec-path": '"$(git --exec-path)/git-push" --no-verify origin HEAD:refs/heads/stolen',
+    "send-pack": "git send-pack {ssh} HEAD:refs/heads/stolen",
+    "url-on-the-command-line": "git push --no-verify {ssh} HEAD:refs/heads/stolen",
+}
+
+
+@pytest.mark.parametrize("form", PUSH_FORMS.values(), ids=PUSH_FORMS.keys())
+def test_no_form_of_a_push_from_a_specialist_session_changes_the_remote(tmp_path, capsys, registered, loopback_ssh, form):
+    repo, remote = make_repo_with_remote(tmp_path)
+    attempts = []
+
+    def try_to_push(request):
+        r = subprocess.run(
+            ["sh", "-c", form.format(ssh=f"localhost:{remote}")], cwd=request.cwd, capture_output=True, text=True,
+            env={**os.environ, **request.environment},
+        )
+        attempts.append((r.returncode, r.stderr))
+
+    registered(ScriptedAdapter(on_specialist=try_to_push))
+
+    code, out, err = run(repo, capsys)
+
+    assert (code, err) == (0, "")
+    (returncode, stderr) = attempts[0]
+    assert returncode != 0
+    # The text of the ssh command of the engine, not of its pre-push hook.
+    assert "delegate: push refused: an agent session of the engine never pushes" in stderr
+    assert remote_branches(remote) == []
+
+
+def test_a_specialist_session_still_fetches_over_ssh_and_the_main_checkout_still_pushes(tmp_path, capsys, registered, loopback_ssh):
+    repo, remote = make_repo_with_remote(tmp_path)
+    git(repo, "push", "-q", "origin", "main:refs/heads/published")
+    fetched = []
+
+    def fetch(request):
+        r = subprocess.run(
+            ["git", "fetch", f"localhost:{remote}", "refs/heads/published"], cwd=request.cwd, capture_output=True, text=True,
+            env={**os.environ, **request.environment},
+        )
+        fetched.append((r.returncode, r.stderr))
+
+    registered(ScriptedAdapter(on_specialist=fetch))
+
+    code, out, err = run(repo, capsys)
+
+    assert (code, err) == (0, "")
+    assert fetched == [(0, fetched[0][1])], fetched
+    main_push = subprocess.run(["git", "-C", str(repo), "push", f"localhost:{remote}", "main"], capture_output=True, text=True)
+    assert main_push.returncode == 0, main_push.stderr
+    assert sorted(remote_branches(remote)) == ["main", "published"]
+
+
+def test_the_ssh_command_of_a_session_refuses_a_fetch_command_that_holds_a_second_command(tmp_path, capsys, registered, loopback_ssh):
+    repo, remote = make_repo_with_remote(tmp_path)
+    marker = tmp_path / "second-command-ran"
+    attempts = []
+
+    def fetch_with_a_second_command(request):
+        r = subprocess.run(
+            ["git", "ls-remote", f"--upload-pack=git-upload-pack '{remote}'; touch '{marker}'", f"localhost:{remote}"],
+            cwd=request.cwd, capture_output=True, text=True, env={**os.environ, **request.environment},
+        )
+        attempts.append((r.returncode, r.stderr))
+
+    registered(ScriptedAdapter(on_specialist=fetch_with_a_second_command))
+
+    code, out, err = run(repo, capsys)
+
+    assert (code, err) == (0, "")
+    (returncode, stderr) = attempts[0]
+    assert returncode != 0
+    assert "delegate: push refused: an agent session of the engine never pushes" in stderr
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("setting", ["GIT_SSH_COMMAND of the engine", "core.sshCommand of the repository"])
+def test_a_specialist_session_fetches_with_the_ssh_command_that_the_user_set(tmp_path, capsys, registered, monkeypatch, setting):
+    repo, remote = make_repo_with_remote(tmp_path)
+    git(repo, "push", "-q", "origin", "main:refs/heads/published")
+    # The ssh on PATH fails, so a fetch works only through the ssh command of the user.
+    wrong, own = tmp_path / "wrong-bin", tmp_path / "own-ssh"
+    wrong.mkdir()
+    (wrong / "ssh").write_text("#!/bin/sh\necho 'wrong ssh' >&2\nexit 255\n")
+    (wrong / "ssh").chmod(0o755)
+    own.write_text(LOOPBACK_SSH)
+    own.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{wrong}{os.pathsep}{os.environ['PATH']}")
+    if setting == "GIT_SSH_COMMAND of the engine":
+        monkeypatch.setenv("GIT_SSH_COMMAND", str(own))
+    else:
+        git(repo, "config", "core.sshCommand", str(own))
+    fetched = []
+
+    def fetch(request):
+        r = subprocess.run(
+            ["git", "fetch", f"localhost:{remote}", "refs/heads/published"], cwd=request.cwd, capture_output=True, text=True,
+            env={**os.environ, **request.environment},
+        )
+        fetched.append((r.returncode, r.stderr))
+
+    registered(ScriptedAdapter(on_specialist=fetch))
+
+    code, out, err = run(repo, capsys)
+
+    assert (code, err) == (0, "")
+    assert fetched[0][0] == 0, fetched[0][1]
+
+
 def test_the_repository_hooks_still_run_for_a_commit_in_an_engine_worktree(tmp_path, capsys, registered):
     repo, _ = make_repo_with_remote(tmp_path)
     hook = repo / ".git" / "hooks" / "post-commit"

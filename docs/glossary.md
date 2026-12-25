@@ -354,7 +354,7 @@ The protocol is the set of rules for delegation in the `agent-delegation` skill:
 
 ## Push guard
 
-The push guard is a `pre-push` hook that the engine sets in each worktree that it makes, and the hook refuses each push. It uses git, so it holds in every harness, also in a headless run.
+The push guard is a `pre-push` hook that the engine sets in each worktree that it makes, and the hook refuses each push. It uses git, so it holds in every harness, also in a headless run. A command can turn off the hook, so the guard also sends each push of the worktree to an address that refuses it, and gives each agent session an ssh command that only fetches (#369).
 
 Not: pre-push hook, push hook. Say "push guard" for the guard, and `pre-push` for the git hook that holds it.
 

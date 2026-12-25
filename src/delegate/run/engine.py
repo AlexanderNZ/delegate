@@ -216,7 +216,7 @@ from .events import (
 from .gate_run import copy_gate_logs, gate_log_path, gate_outcomes, green_result, red_gates_text, run_gate_with_output, tip_after
 from .guards import (
     GuardError, InvariantViolation, changed_paths, check_worktree_unchanged, hotspot_matches, install_push_guard,
-    snapshot_worktree, WorktreeSnapshot,
+    push_guard_environment, snapshot_worktree, WorktreeSnapshot,
 )
 from .host import host_name
 from .journal import EventObserver, Journal, JournalChanged, JournalError, crash_where, read_events
@@ -1478,15 +1478,19 @@ class _Session(NamedTuple):
 def _request(step: _Step, session: _Session, prompt: str, report_valid: Callable[[], bool], resume_session: str | None = None) -> AdapterRequest:
     """The request for one agent session of the step: the idle timeout of the run, the check of its report, the MCP servers and the agent timeout of the stack.
 
-    The environment holds the entries of the worktree of the step (see `worktree_environment`). The request adds the
-    scratch directory of the session to `added_directories`, and sets `TMPDIR` to it in the environment (#227).
+    The environment holds the entries of the worktree of the step (see `worktree_environment`), and the ssh command of
+    the guard of the step, which refuses each connection that does not fetch (see `push_guard_environment`, #369). The
+    request adds the scratch directory of the session to `added_directories`, and sets `TMPDIR` to it in the environment (#227).
     """
     stack, scratch = step.stack, session.scratch
     return AdapterRequest(
         session.agent, session.model, prompt, session.cwd, session.report_path, session.stream, resume_session,
         idle_timeout=domain.IDLE_TIMEOUT_SECONDS, report_valid=report_valid, mcp_servers=stack.mcp_servers,
         added_directories=(*session.added_directories, scratch), agent_timeout=seconds(stack.agent_timeout), sealed=session.sealed,
-        environment={**worktree_environment(step.run.vcs, step.worktree), "TMPDIR": str(scratch)},
+        environment={
+            **worktree_environment(step.run.vcs, step.worktree), **push_guard_environment(step.run.hooks_dir(step.ticket.id)),
+            "TMPDIR": str(scratch),
+        },
     )
 
 
