@@ -324,8 +324,10 @@ class VersionControl(Protocol):
         """Make a self-contained copy of the repository at `copy`, with `branch` checked out and `base` at its place.
 
         The copy has its own data and no link to `repo`, so that its user can
-        break it and cannot reach `repo` through it. The copy starts no
-        background watcher of the file system.
+        break it and cannot reach `repo` through it. The copy shares no file with
+        `repo`, also no object file, so a write in place to a file of the copy
+        does not change `repo` (#371). The copy starts no background watcher of
+        the file system.
 
         Each call makes a new copy, also for a later round of the same ticket: a copy that lives from round to round
         could show content that `repo` does not hold (#349). `copy` is absent when it is called.

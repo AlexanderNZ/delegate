@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -1301,6 +1302,28 @@ def test_the_verifier_copy_has_no_remote_and_a_break_in_it_does_not_reach_the_re
     git(copy, "branch", "-D", "main")
     assert git(repo, "for-each-ref") == refs_before
     assert (copy / ".git").is_dir()
+
+
+def test_the_verifier_copy_shares_no_object_file_and_a_forged_object_in_it_does_not_reach_the_repository(tmp_path, vcs):
+    # Issue #371: a clone of a local path links its object files to the files of the repository, so a write in place
+    # to an object file of the copy changes the object that the repository gives.
+    repo, ticket = repo_with_ticket_branch(tmp_path, vcs)
+    copy = tmp_path / "copy"
+
+    vcs.make_verifier_copy(repo, copy, "run/demo-a", "run/demo")
+
+    object_files = [path for path in (copy / ".git" / "objects").rglob("*") if path.is_file()]
+    assert object_files
+    assert {str(path.relative_to(copy)): path.stat().st_nlink for path in object_files if path.stat().st_nlink != 1} == {}
+    blob = git(copy, "rev-parse", "run/demo-a:feature.txt").strip()
+    loose = copy / ".git" / "objects" / blob[:2] / blob[2:]
+    assert loose.is_file()
+    loose.chmod(0o644)
+    with loose.open("r+b") as handle:
+        handle.write(zlib.compress(b"blob 7\0forged\n"))
+        handle.truncate()
+    assert git(copy, "show", "run/demo-a:feature.txt") == "forged\n"
+    assert git(repo, "show", "run/demo-a:feature.txt") == "feature\n"
 
 
 def test_the_verifier_copy_is_made_when_the_checkout_of_the_repository_is_on_the_run_branch(tmp_path, vcs):

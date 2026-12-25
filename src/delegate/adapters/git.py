@@ -593,10 +593,15 @@ class GitVersionControl:
     def make_verifier_copy(self, repo: Path, copy: Path, branch: str, base: str, *, tip: str | None = None) -> None:
         # The clone starts on the branch that the HEAD of the repository names, and that branch can be `base`.
         # So the clone checks out `branch` first, which frees the other names, and then sets `base` by force.
+        # A clone of a local path links its object files to the files of `repo`, and a write in place to an object file of
+        # the copy then changes `repo` too. `--no-hardlinks` copies the files instead (#371).
         copy = copy.absolute()
         existed = copy.exists()
         try:
-            _git(repo, "clone", "-q", "-c", "core.fsmonitor=false", "--no-checkout", str(repo), str(copy), timeout=_CLONE_TIMEOUT)
+            _git(
+                repo, "clone", "-q", "-c", "core.fsmonitor=false", "--no-checkout", "--no-hardlinks", str(repo), str(copy),
+                timeout=_CLONE_TIMEOUT,
+            )
             _git(copy, "checkout", "-q", "-B", branch, tip or f"origin/{branch}")
             _git(copy, "branch", "-f", base, f"origin/{base}")
             _git(copy, "remote", "remove", "origin")
