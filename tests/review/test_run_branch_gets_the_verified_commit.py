@@ -2,7 +2,9 @@
 
 #348 gave the HEAD of the worktree from the gates to the verify phase. The verifier copy is made from the ticket branch,
 so a specialist that left its worktree on another branch, with more commits, made the run branch move to work that no
-verifier saw. The case calls `delegate run` against a real temporary git repository with the scripted adapter.
+verifier saw. Since #370 the engine checks the branch of the worktree after the session: a worktree on another branch
+fails the step before the hotspot check, the gates and the verifier, so the run branch moves to no commit of the step. The
+case calls `delegate run` against a real temporary git repository with the scripted adapter.
 """
 
 from __future__ import annotations
@@ -12,8 +14,9 @@ import json
 from ..support import git, make_repo, read_journal, run_main, valid_report
 
 
-def test_the_run_branch_moves_only_to_the_tip_of_the_ticket_branch_that_the_verifier_copy_held(tmp_path, scripted, capsys):
+def test_a_specialist_that_leaves_its_worktree_on_another_branch_moves_the_run_branch_to_no_commit(tmp_path, scripted, capsys):
     repo = make_repo(tmp_path)
+    base_tip = git(repo, "rev-parse", "main").strip()
 
     def side_branch(request) -> None:
         # The specialist commits on its branch and then moves its worktree to another branch. The adapter then commits
@@ -33,8 +36,9 @@ def test_the_run_branch_moves_only_to_the_tip_of_the_ticket_branch_that_the_veri
     branch_tip = git(repo, "rev-parse", "run/demo-a").strip()
     side_tip = git(repo, "rev-parse", "side").strip()
     assert side_tip != branch_tip, "the case needs a HEAD of the worktree that is not the tip of the ticket branch"
-    starts = [e["commit"] for e in events if e["event"] == "verify-start"]
-    advances = [e["to_commit"] for e in events if e["event"] == "run-branch-advance"]
-    assert starts and set(starts) == {branch_tip}, (code, starts)
-    assert advances == [branch_tip], advances
-    assert git(repo, "rev-parse", "run/demo").strip() == branch_tip
+    assert code == 1
+    assert next(e for e in events if e["event"] == "step-end")["reason"].startswith(
+        f"the worktree has the branch 'side' checked out, not the ticket branch 'run/demo-a' at its tip {branch_tip}; "
+    )
+    assert [e for e in events if e["event"] in ("verify-start", "run-branch-advance")] == []
+    assert git(repo, "rev-parse", "run/demo").strip() == base_tip

@@ -7,9 +7,11 @@ base of the run (or from the run branch, when the ticket has `blocked-by` or the
 workflow sets `ticket-start = "run-branch"`), installs the
 push guard in it (see `guards.py`), spawns the stack's specialist through the adapter, checks the specialist's report, runs
 the stack's gates itself (in `assure` mode), and records each event in the journal. After the
-specialist reports `committed`, and before any gate runs, the engine compares
-the changed paths with the hotspot patterns of the stack. A match fails the
-step, and no verifier runs (see `guards.py`). A fix-up gets the same check.
+specialist reports `committed`, and before any gate runs, the engine checks
+that the worktree has the ticket branch checked out, or a detached HEAD at its
+tip (#370, see `_branch_stop`). Then it compares the changed paths with the
+hotspot patterns of the stack. A failed check and a match each fail the step,
+and no verifier runs (see `guards.py`). A fix-up gets the same checks.
 
 In `assure` mode the engine then verifies the built branch. It makes a
 temporary copy of the branch, builds a full verifier brief with the brief
@@ -1969,21 +1971,23 @@ def _build_with_continuations(
                     return unfinished
                 if not _commit_lines(vcs, repo, since, branch):
                     return f"branch {branch} holds no commit beyond {since}, though the report says committed"
-                stop = _hotspot_stop(step, since, True, GATE_PHASE_BUILD, 0)
+                # The specialist was the last step that can move HEAD, so one read serves the branch check, the check of the
+                # changes that are not committed, and the first gate (#239). One read gives the branch, the HEAD and the
+                # changes of the tree (#348, #370).
+                state = worktree_state(vcs, worktree)
+                # The hotspot check and the gates read the worktree, so they run only on the ticket branch (#370).
+                stop = _branch_stop(step, state) or _hotspot_stop(step, since, True, GATE_PHASE_BUILD, 0)
                 if stop:
                     return stop
                 # A gate runs in the worktree as it is, so a change that is not committed would make its result a fact about
                 # something else than the commit. `economy` mode runs no gate here, but its chain gates run on this tree later.
-                # The specialist was the last step that can move HEAD, so one read serves the check and the first gate (#239).
-                # One read gives the HEAD and the changes of the tree: the check and the first gate use them (#348).
-                state = worktree_state(vcs, worktree) if each_ticket else None
-                head = state.head if state is not None else None
                 uncommitted = _uncommitted_before_gates(journal, vcs, worktree, stack.gates if each_ticket else None, leftovers, state)
                 if uncommitted:
                     trigger, reason, uncommitted_paths = TRIGGER_UNCOMMITTED, _uncommitted_reason(uncommitted), tuple(uncommitted)
-                elif head is None:
+                elif not each_ticket:
                     return None  # `economy` mode: the gates run once, on the tip of the chain (see `chain.ChainRun`)
                 else:
+                    head = state.head
                     outcomes = gate_outcomes(step, 0, GATE_PHASE_BUILD, head)
                     red = [outcome for outcome in outcomes if not outcome.green]
                     if not red:
@@ -2049,6 +2053,32 @@ def _uncommitted_before_gates(
 def _uncommitted_reason(paths: Sequence[str]) -> str:
     """The reason that no gate ran: the paths with a change that is not committed."""
     return "the worktree holds changes that are not committed: " + ", ".join(f"`{path}`" for path in paths)
+
+
+def _branch_stop(step: _Step, state: WorktreeState) -> str | None:
+    """Check that the worktree of the step has its ticket branch after an agent session (#370). Return None, or the reason the step fails.
+
+    `state` is the read of the worktree after the session. The worktree passes when it has the ticket branch checked
+    out, or a detached HEAD at the tip of that branch. The hotspot check and the gates read the HEAD of the worktree,
+    and the run branch moves to the tip of the ticket branch. So a specialist that checks out another branch after a
+    commit on the ticket branch would land a commit that no check saw. The reason names what the worktree has and the
+    ticket branch, and tells the specialist to check out the ticket branch again: a later brief that gives the reason
+    gives that instruction too.
+    """
+    branch = step.branch
+    if state.branch == branch:
+        return None
+    tip = branch_tip(step.run.vcs, step.run.repo, branch)
+    if state.branch is None and state.head == tip:
+        return None
+    if state.branch is not None:
+        has = f"the worktree has the branch {state.branch!r} checked out, not the ticket branch {branch!r}"
+    else:
+        has = f"the worktree has a detached HEAD at {state.head}, not the ticket branch {branch!r}"
+    return (
+        f"{has} at its tip {tip}; the hotspot check and the gates did not run; "
+        f"check out the ticket branch {branch!r} again in the worktree"
+    )
 
 
 def _hotspot_stop(step: _Step, since: str, merge_base: bool, phase: str, round_number: int) -> str | None:
@@ -2331,6 +2361,10 @@ def _run_fixup(
     # is refused by the brief generator (see `_checked_fixup_brief`), with a message of its own. After red gates, the
     # gates run again on the same commit, so the tree must hold no change that is not committed then too (#377).
     state = worktree_state(step.run.vcs, step.worktree)
+    # The hotspot check and the gates of the fix-up read the worktree, so they run only on the ticket branch (#370).
+    stop = _branch_stop(step, state)
+    if stop:
+        raise StepFailed(stop)
     step.known_tree.give(state.head)
     uncommitted = [change.path for change in state.changes if change.path not in leftovers]
     if uncommitted and (red_gates or state.head != rejected):

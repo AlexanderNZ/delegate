@@ -527,11 +527,14 @@ class GitVersionControl:
         # The state code of version 2 shows an unchanged side as `.`, and of version 1 as a space.
         out = _git_raw(worktree, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--no-renames")
         head, changes = "", []
+        branch: str | None = None
         for entry in filter(None, out.split("\0")):
             kind, _, rest = entry.partition(" ")
             if kind == "#":
                 name, _, value = rest.partition(" ")
                 head = value if name == "branch.oid" else head
+                # A detached HEAD has `(detached)` in place of the name of a branch (#370).
+                branch = value if name == "branch.head" and value != "(detached)" else branch
             elif kind == "?":
                 changes.append(PathChange("??", rest))
             elif kind == "1":  # `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`
@@ -543,7 +546,7 @@ class GitVersionControl:
         if not re.fullmatch(r"[0-9a-f]{40,64}", head):  # a checkout with no commit has `(initial)`
             operation = "git status --porcelain=v2 --branch"
             raise VcsError(f"{operation} failed: {worktree} has no commit", operation=operation, directory=worktree, cause="no commit")
-        return WorktreeState(head, changes)
+        return WorktreeState(head, changes, branch)
 
     def restore_tracked(self, worktree: Path) -> None:
         _git(worktree, "reset", "--hard", "--quiet", "HEAD")

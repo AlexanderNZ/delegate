@@ -14,6 +14,10 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 - The docs show `delegate runs` in figures and on the entry pages (#373). The README, the tutorial and the overview name the command. The README and the tutorial show the figure W8. The reference of `delegate status` and `delegate watch`, and the how-to of watch and resume, send the reader to the command to find a run.
 
+### Fixed
+
+- The hotspot check and the gates of a step now run only on the ticket branch (#370). Before, they read the HEAD of the worktree, and the run branch moved to the tip of the ticket branch. So a specialist that committed a hotspot path, for example `LICENSE`, on the ticket branch and then ran `git checkout -b side <base>` got no hotspot finding, and the run branch got the change. Now, after each agent session of a step (the specialist, a continuation, a fix-up, in `assure` mode and in the chain of `economy` mode), the engine checks that the worktree has the ticket branch checked out, or a detached HEAD at the tip of that branch. Any other branch or commit fails the step before the hotspot check and the gates. The reason names what the worktree has and the ticket branch, and tells the specialist to check out the ticket branch again. `step-end` records the reason. See `docs/reference/run.md`.
+
 ## [1.23.1] - 2026-12-16
 
 ### Consumer impact

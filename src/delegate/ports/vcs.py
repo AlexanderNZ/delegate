@@ -67,10 +67,14 @@ class PathChange:
 
 @dataclass(frozen=True)
 class WorktreeState:
-    """The commit that a worktree has checked out, and each path that differs from it, read at one moment (#348)."""
+    """The commit that a worktree has checked out, and each path that differs from it, read at one moment (#348).
+
+    `branch` is the name of the branch that the worktree has checked out, or None for a detached HEAD (#370).
+    """
 
     head: str
     changes: list[PathChange]
+    branch: str | None = None
 
 
 @dataclass(frozen=True)
@@ -260,10 +264,11 @@ class VersionControl(Protocol):
         ...
 
     def worktree_state(self, worktree: Path) -> WorktreeState:
-        """The id of the commit that the worktree has checked out, and its uncommitted changes, from one read (#348).
+        """The id of the commit that the worktree has checked out, its uncommitted changes and its branch, from one read (#348).
 
-        The two values are those of `head_commit` and `uncommitted_changes`. A caller that needs both asks here, and a
-        backend that starts a process for each read starts one. Raise VcsError when the worktree has no commit.
+        The first two values are those of `head_commit` and `uncommitted_changes`. A caller that needs both asks here, and a
+        backend that starts a process for each read starts one. The branch is None for a detached HEAD (#370). Raise
+        VcsError when the worktree has no commit.
         """
         ...
 

@@ -5,8 +5,10 @@ scripted adapter by name, and calls `delegate.main`. The scripted adapter tries
 the push from inside the worktree, as a specialist in any harness could.
 """
 
+import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -15,7 +17,7 @@ from delegate.adapters.git import GitVersionControl
 from delegate.cli import delegate
 
 from .support import state_dir
-from .support import ScriptedAdapter, event_names, git, make_repo, read_journal
+from .support import ScriptedAdapter, event_names, git, make_repo, read_journal, resume_main, tree, valid_report
 
 
 @pytest.fixture(autouse=True)
@@ -385,3 +387,134 @@ def test_the_project_configuration_paths_of_each_adapter_are_the_paths_that_its_
 
     assert ClaudeCodeAdapter.project_config_paths == ()
     assert OpenCodeAdapter.project_config_paths == (".opencode/", "opencode.json", "opencode.jsonc")
+
+
+# The gate passes on any tree, so the gates do not stop a specialist that leaves the worktree on another branch (#370).
+def branch_workflow(mode):
+    return hotspot_workflow(mode=mode).replace('gates = ["test -f feature.txt"]', 'gates = ["true"]')
+
+
+def leave_the_ticket_branch(target):
+    """A report function: after the commit on the ticket branch, check out `target`, then give a valid report of that commit.
+
+    `target` is `side`, for `git checkout -b side <base>`, `detached-base` for a detached HEAD at the base, `detached-tip`
+    for a detached HEAD at the tip of the ticket branch, or `ticket-branch` to stay on the ticket branch.
+    """
+
+    def report(request, head):
+        branch = git(request.cwd, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        if target == "side":
+            git(request.cwd, "checkout", "-q", "-b", "side", "main", environment=request.environment)
+        elif target == "detached-base":
+            git(request.cwd, "checkout", "-q", "--detach", "main", environment=request.environment)
+        elif target == "detached-tip":
+            git(request.cwd, "checkout", "-q", "--detach", environment=request.environment)
+        ticket = "a"
+        return json.dumps(valid_report(ticket, branch, head))
+
+    return report
+
+
+@pytest.mark.parametrize("mode", ["assure", "economy"])
+@pytest.mark.parametrize(
+    "target, has",
+    [
+        pytest.param("side", "the branch 'side' checked out", id="other-branch"),
+        pytest.param("detached-base", "a detached HEAD at {base}", id="detached-head-at-the-base"),
+    ],
+)
+def test_a_specialist_that_commits_a_hotspot_path_and_leaves_the_ticket_branch_fails_the_step_and_the_run_branch_does_not_get_it(
+    tmp_path, capsys, registered, mode, target, has
+):
+    repo = make_repo(tmp_path, branch_workflow(mode))
+    adapter = registered(
+        ScriptedAdapter(files={"feature.txt": "feature\n", "LICENSE": "changed\n"}, report_text=leave_the_ticket_branch(target))
+    )
+    base_tip = git(repo, "rev-parse", "main").strip()
+
+    code, out, err = run(repo, capsys)
+
+    events = read_journal(out)
+    reason = (
+        f"the worktree has {has.format(base=base_tip)}, not the ticket branch 'run/demo-a' at its tip "
+        f"{git(repo, 'rev-parse', 'run/demo-a').strip()}; the hotspot check and the gates did not run; "
+        "check out the ticket branch 'run/demo-a' again in the worktree"
+    )
+    assert code == 1
+    assert f"delegate run: ticket a: {reason}" in err
+    assert next(e for e in events if e["event"] == "step-end")["reason"] == reason
+    assert "gate-start" not in event_names(events)
+    assert adapter.verifier_calls == []
+    # The ticket branch holds the change of the hotspot, and the run branch does not get it.
+    assert "LICENSE" in tree(repo, "run/demo-a")
+    assert git(repo, "rev-parse", "run/demo").strip() == base_tip
+    assert "LICENSE" not in tree(repo, "run/demo")
+
+
+@pytest.mark.parametrize("mode", ["assure", "economy"])
+@pytest.mark.parametrize("target", ["ticket-branch", "detached-tip"])
+def test_a_specialist_that_ends_on_its_ticket_branch_or_on_a_detached_head_at_its_tip_lands_its_commit(
+    tmp_path, capsys, registered, mode, target
+):
+    repo = make_repo(tmp_path, branch_workflow(mode))
+    adapter = registered(ScriptedAdapter(report_text=leave_the_ticket_branch(target)))
+
+    code, out, err = run(repo, capsys)
+
+    assert (code, err) == (0, "")
+    assert len(adapter.verifier_calls) == 1
+    assert git(repo, "rev-parse", "run/demo").strip() == git(repo, "rev-parse", "run/demo-a").strip()
+    assert "feature.txt" in tree(repo, "run/demo")
+
+
+@pytest.mark.parametrize("mode", ["assure", "economy"])
+def test_a_fixup_that_commits_a_hotspot_path_and_checks_out_another_branch_fails_the_step_and_no_second_verifier_runs(
+    tmp_path, capsys, registered, mode
+):
+    repo = make_repo(tmp_path, branch_workflow(mode))
+
+    def fixup_report(request, head):
+        branch = git(request.cwd, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        git(request.cwd, "checkout", "-q", "-b", "side", "main", environment=request.environment)
+        return json.dumps(valid_report("a", branch, head))
+
+    adapter = registered(
+        ScriptedAdapter(verdict_sequence=["REJECT", "ACCEPT"], fixup_files={"LICENSE": "changed\n"}, fixup_report_text=fixup_report)
+    )
+    base_tip = git(repo, "rev-parse", "main").strip()
+
+    code, out, err = run(repo, capsys)
+
+    events = read_journal(out)
+    reason = (
+        "the worktree has the branch 'side' checked out, not the ticket branch 'run/demo-a' at its tip "
+        f"{git(repo, 'rev-parse', 'run/demo-a').strip()}; the hotspot check and the gates did not run; "
+        "check out the ticket branch 'run/demo-a' again in the worktree"
+    )
+    assert code == 1
+    assert f"delegate run: ticket a: {reason}" in err
+    assert len(adapter.fixup_calls) == 1
+    assert len(adapter.verifier_calls) == 1
+    assert "LICENSE" in tree(repo, "run/demo-a")
+    assert git(repo, "rev-parse", "run/demo").strip() == base_tip
+
+
+def test_a_retry_after_the_coordinator_checks_out_the_ticket_branch_again_finds_the_hotspot_change(tmp_path, capsys, registered):
+    repo = make_repo(tmp_path, branch_workflow("assure"))
+    adapter = registered(
+        ScriptedAdapter(files={"feature.txt": "feature\n", "LICENSE": "changed\n"}, report_text=leave_the_ticket_branch("side"))
+    )
+    base_tip = git(repo, "rev-parse", "main").strip()
+    code, out, _ = run(repo, capsys)
+    assert code == 1
+    events = read_journal(out)
+    run_id = next(e for e in events if e["event"] == "run-start")["run_id"]
+    worktree = next(e for e in events if e["event"] == "step-start")["worktree"]
+    git(Path(worktree), "checkout", "-q", "run/demo-a")
+
+    code, out, err = resume_main(repo, capsys, run_id, "--retry", "a")
+
+    assert code == 1
+    assert "delegate run: ticket a: hotspot finding: LICENSE matches the hotspot 'LICENSE'" in err
+    assert adapter.verifier_calls == []
+    assert git(repo, "rev-parse", "run/demo").strip() == base_tip
