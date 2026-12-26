@@ -6,6 +6,8 @@ An entry starts with the subsection `### Consumer impact` when the release needs
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-26
+
 ### Consumer impact
 
 - Run `agent-definitions validate` on each hand-written OpenCode specialist. `SPECIALIST_CAN_PUSH` now also requires a deny of `git send-pack` and `git http-push` in its `permission.bash` map (#369). The pairs that `render` gives already hold both denies since #359. Render a pair that an older release gave, and that the validator now reports, again with `agent-definitions render`.
