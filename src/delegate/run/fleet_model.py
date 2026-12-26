@@ -39,7 +39,8 @@ class RunRow:
 
     `unreachable` is True for a run of another host, from its record in the run index (#317): its values are the last known, and `heard` is the time
     of the write of the record. Such a run has no ETA, no tokens, no trend, no alert and no command, and `ended` is `heard` when its state is the
-    result of a `run-end`.
+    result of a `run-end`. A run of this machine whose record has no journal under the state root (#382) is unreachable too, and `last_known` is
+    the reason, which the cell `alert` shows (copy deck W8.alert.notUnderRoot).
     """
 
     run_id: str
@@ -62,6 +63,7 @@ class RunRow:
     last_event: datetime | None = None
     unreachable: bool = False
     heard: datetime | None = None
+    last_known: str | None = None
 
     def facts(self) -> fleet_rules.RunFacts:
         """The run as the rules of the fleet read it."""

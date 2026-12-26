@@ -9,6 +9,8 @@ the engine keeps one directory under the root for each repository.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -309,3 +311,202 @@ def test_a_state_root_file_with_a_path_that_is_not_absolute_is_an_error(tmp_path
 
     assert code != 0
     assert "state-root" in err and "absolute" in err
+
+
+# A repository whose file `state-root` names a directory outside the state root of this machine (#382): the file was written while
+# `DELEGATE_STATE_ROOT` named another root, and the variable is not set now. The run keeps its state there, and the engine puts a link
+# `<state root>/<name>-<key>` to it, so `delegate runs` finds the run. The state root of each case is `$XDG_STATE_HOME/delegate`.
+
+
+def default_root() -> Path:
+    return Path(os.environ["XDG_STATE_HOME"]) / "delegate"
+
+
+def state_outside_the_root(tmp_path: Path, capsys, monkeypatch, repo: Path) -> tuple[str, Path]:
+    """Build one run with `DELEGATE_STATE_ROOT` set to another root, then unset the variable. Return the run id and the state directory that `state-root` names."""
+    old_root = tmp_path / "old-root"
+    run_id = run_with_root(tmp_path, capsys, monkeypatch, repo, old_root)
+    monkeypatch.delenv(ROOT_VARIABLE)
+    state = state_of(old_root)
+    assert (repo / ".git" / "delegate" / "state-root").read_text() == f"{state}\n"
+    return run_id, state
+
+
+def other_workflow(tmp_path: Path, name: str) -> Path:
+    """The shared workflow with its own run branch, outside the repository, so a second run starts next to a run that ended built."""
+    path = tmp_path / f"{name}.toml"
+    path.write_text(WORKFLOW.replace("run/demo", f"run/{name}"))
+    return path
+
+
+def runs_document() -> dict[str, object]:
+    """The document of `delegate runs --local --json`, from inside a run."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert delegate.main(["runs", "--local", "--json"]) == 0
+    return json.loads(out.getvalue())
+
+
+def run_with(adapter: ScriptedAdapter, capsys, *argv: str) -> tuple[int, str, str]:
+    adapters.register("scripted", adapter)
+    try:
+        code = delegate.main(["run", *argv])
+    finally:
+        adapters.unregister("scripted")
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_a_running_run_in_a_state_directory_outside_the_state_root_is_in_delegate_runs_local_json(tmp_path, capsys, git_identity, monkeypatch):
+    repo = make_repo(tmp_path)
+    first_id, state = state_outside_the_root(tmp_path, capsys, monkeypatch, repo)
+    seen: list[dict[str, object]] = []
+    adapter = ScriptedAdapter()
+    adapter.on_specialist = lambda request: seen.append(runs_document())
+
+    code, out, err = run_with(adapter, capsys, str(other_workflow(tmp_path, "second")), "--repo", str(repo))
+
+    assert code == 0, err
+    second_id = str(read_journal(out)[0]["run_id"])
+    assert journal_of(out) == state / "runs" / second_id / "journal.jsonl"  # the journal stays in the state directory
+    (document,) = seen
+    listed = [(run["run_id"], run["repo"], run["state"]) for run in document["runs"]]
+    assert sorted(listed) == sorted([(first_id, repo.name, "built"), (second_id, repo.name, "running")])
+    link = default_root() / state.name
+    assert link.is_symlink() and link.resolve() == state.resolve()
+
+
+def test_delegate_runs_lists_each_run_through_the_link_one_time(tmp_path, capsys, git_identity, monkeypatch):
+    repo = make_repo(tmp_path)
+    first_id, _ = state_outside_the_root(tmp_path, capsys, monkeypatch, repo)
+    code, out, err = run_with(ScriptedAdapter(), capsys, str(other_workflow(tmp_path, "second")), "--repo", str(repo))
+    assert code == 0, err
+    second_id = str(read_journal(out)[0]["run_id"])
+
+    code = delegate.main(["runs"])
+    out, err = capsys.readouterr()
+
+    assert (code, err) == (0, "")
+    for run_id in (first_id, second_id):
+        assert out.count(run_id.rsplit("-", 1)[-1]) == 1, out
+    assert "not under the state root" not in out
+
+
+def test_run_prints_a_note_with_the_link_when_the_state_directory_from_state_root_is_outside_the_state_root(tmp_path, capsys, git_identity, monkeypatch):
+    repo = make_repo(tmp_path)
+    _, state = state_outside_the_root(tmp_path, capsys, monkeypatch, repo)
+
+    code, _, err = run_with(ScriptedAdapter(), capsys, str(other_workflow(tmp_path, "second")), "--repo", str(repo))
+
+    assert code == 0, err
+    link = default_root() / state.name
+    assert err.splitlines() == [
+        f"delegate run: the state directory {state} comes from {repo / '.git' / 'delegate' / 'state-root'}, and it is outside the state root "
+        f"{default_root()}; the link {link} names it, so delegate runs finds its runs"
+    ]
+
+
+def test_run_dry_run_prints_the_link_that_the_run_makes_and_makes_none(tmp_path, capsys, git_identity, monkeypatch):
+    repo = make_repo(tmp_path)
+    _, state = state_outside_the_root(tmp_path, capsys, monkeypatch, repo)
+
+    code, out, err = run_with(ScriptedAdapter(), capsys, str(repo / "workflow.toml"), "--repo", str(repo), "--dry-run")
+
+    assert code == 0, err
+    link = default_root() / state.name
+    assert f"state directory {state}" in out.splitlines()
+    assert err.splitlines() == [
+        f"delegate run: the state directory {state} comes from {repo / '.git' / 'delegate' / 'state-root'}, and it is outside the state root "
+        f"{default_root()}; the run makes the link {link} to it, so delegate runs finds its runs"
+    ]
+    assert not link.exists() and not link.is_symlink()
+
+
+def test_a_directory_at_the_path_of_the_link_stays_and_the_run_starts_with_a_note_that_gives_the_reason(tmp_path, capsys, git_identity, monkeypatch):
+    repo = make_repo(tmp_path)
+    _, state = state_outside_the_root(tmp_path, capsys, monkeypatch, repo)
+    taken = default_root() / state.name
+    taken.mkdir(parents=True)
+    (taken / "kept.txt").write_text("kept\n")
+
+    code, out, err = run_with(ScriptedAdapter(), capsys, str(other_workflow(tmp_path, "second")), "--repo", str(repo))
+
+    assert code == 0, err
+    second_id = str(read_journal(out)[0]["run_id"])
+    assert (state / "runs" / second_id / "journal.jsonl").is_file()
+    assert not taken.is_symlink() and [path.name for path in taken.iterdir()] == ["kept.txt"]
+    assert err.splitlines() == [
+        f"delegate run: the state directory {state} comes from {repo / '.git' / 'delegate' / 'state-root'}, and it is outside the state root "
+        f"{default_root()}; no link to it is under the state root: {taken} exists and is not a link to it; "
+        "delegate runs shows its runs only from the run index"
+    ]
+
+
+@pytest.mark.parametrize("through_the_link", [False, True], ids=["state-root", "state-root-variable"])
+def test_clean_ended_with_the_link_in_place_cleans_each_run_one_time_and_keeps_the_state_directory(
+    tmp_path, capsys, git_identity, monkeypatch, through_the_link,
+):
+    """With the variable set to the root of the link, the state directory of the repository is the path of the link."""
+    repo = make_repo(tmp_path)
+    first_id, state = state_outside_the_root(tmp_path, capsys, monkeypatch, repo)
+    code, out, err = run_with(ScriptedAdapter(), capsys, str(other_workflow(tmp_path, "second")), "--repo", str(repo))
+    assert code == 0, err
+    second_id = str(read_journal(out)[0]["run_id"])
+    link = default_root() / state.name
+    if through_the_link:
+        monkeypatch.setenv(ROOT_VARIABLE, str(default_root()))
+
+    code = delegate.main(["clean", "--ended", "--repo", str(repo)])
+    out, err = capsys.readouterr()
+
+    assert code == 0, err
+    assert sorted(line.split(":")[0] for line in out.splitlines()) == sorted([f"run {first_id}", f"run {second_id}"])
+    assert all("removed 1 worktree" in line for line in out.splitlines()), out
+    assert link.is_symlink() and link.resolve() == state.resolve()
+    for run_id in (first_id, second_id):
+        assert (state / "runs" / run_id / "journal.jsonl").is_file()
+        assert not (state / "worktrees" / run_id).exists()
+
+
+def test_clean_abandon_through_the_link_ends_the_run_and_keeps_the_state_directory(tmp_path, capsys, git_identity, monkeypatch):
+    from delegate.ports.harness import AdapterError
+
+    repo = make_repo(tmp_path)
+    _, state = state_outside_the_root(tmp_path, capsys, monkeypatch, repo)
+    adapter = ScriptedAdapter()
+
+    def not_logged_in(request):
+        raise AdapterError("claude: not logged in")
+
+    adapter.on_specialist = not_logged_in
+    code, out, err = run_with(adapter, capsys, str(other_workflow(tmp_path, "second")), "--repo", str(repo))
+    assert code == 4, err
+    halted_id = str(read_journal(out)[0]["run_id"])
+    monkeypatch.setenv(ROOT_VARIABLE, str(default_root()))
+
+    code = delegate.main(["clean", "--abandon", halted_id, "--reason", "not needed", "--repo", str(repo)])
+    out, err = capsys.readouterr()
+
+    assert code == 0, err
+    assert out.splitlines()[0] == f"run {halted_id}: abandoned: not needed"
+    link = default_root() / state.name
+    assert link.is_symlink() and link.resolve() == state.resolve()
+    events = [json.loads(line) for line in (state / "runs" / halted_id / "journal.jsonl").read_text().splitlines()]
+    assert [event["result"] for event in events if event["event"] == "run-end"] == ["abandoned"]
+
+
+def test_status_with_a_run_id_outside_the_repository_finds_a_run_through_the_link(tmp_path, capsys, git_identity, monkeypatch):
+    repo = make_repo(tmp_path)
+    state_outside_the_root(tmp_path, capsys, monkeypatch, repo)
+    code, out, err = run_with(ScriptedAdapter(), capsys, str(other_workflow(tmp_path, "second")), "--repo", str(repo))
+    assert code == 0, err
+    second_id = str(read_journal(out)[0]["run_id"])
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    code = delegate.main(["status", second_id, "--json"])
+    out, err = capsys.readouterr()
+
+    assert code == 0, err
+    assert (json.loads(out)["run_id"], json.loads(out)["state"]) == (second_id, "built")

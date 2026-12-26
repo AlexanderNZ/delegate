@@ -439,6 +439,9 @@ def test_the_reader_shows_the_same_alert_and_do_word_from_the_fields_as_the_host
     elsewhere = tmp_path / "other-root"
     elsewhere.mkdir()
     monkeypatch.setenv("DELEGATE_STATE_ROOT", str(elsewhere))
+    # The runs above wrote the records of `laptop`. Under the other root they have no journal, so they would show as last-known rows (#382).
+    for kept in index.list_records():
+        index.forget(kept.run_id)
     record(index, "build-host", "alpha", "iiii", "running", 0, 2, 47)
     ssh.serves("build-host", found)
 

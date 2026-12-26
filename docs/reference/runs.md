@@ -6,7 +6,7 @@ synopsis: "delegate runs [--json | --watch] [--local] [--timeline]"
 
 # Reference: `delegate runs`
 
-`delegate runs` lists each [**run**](../glossary.md#run) of this machine in one table, across each repository. It reads the [**journal**](../glossary.md#journal) of each run, and the lock of each [**run branch**](../glossary.md#run-branch), from each [**state directory**](../glossary.md#state-directory) under the state root of this machine: `DELEGATE_STATE_ROOT`, or else `$XDG_STATE_HOME/delegate` (`~/.local/state/delegate`). Each repository has one directory there. The command needs no git repository, so you can run it from any directory.
+`delegate runs` lists each [**run**](../glossary.md#run) of this machine in one table, across each repository. It reads the [**journal**](../glossary.md#journal) of each run, and the lock of each [**run branch**](../glossary.md#run-branch), from each [**state directory**](../glossary.md#state-directory) under the state root of this machine: `DELEGATE_STATE_ROOT`, or else `$XDG_STATE_HOME/delegate` (`~/.local/state/delegate`). Each repository has one directory there: its state directory, or a symbolic link to its state directory when that directory is outside the state root (see [the state directory outside the state root](#the-state-directory-outside-the-state-root)). The command needs no git repository, so you can run it from any directory.
 
 ```
 delegate runs [--json | --watch] [--local] [--timeline]
@@ -138,7 +138,7 @@ The number of hosts is this machine and each other host that the command read. W
 
 ### The other hosts
 
-The other hosts are each host that has a record in the [run index](run.md#the-run-index), and each host of the key `hosts` of [the configuration file](#the-configuration-file). A host that both name is read one time. The table has one more group for each other host, after the group of this machine, in the order of the names of the hosts, with a blank line between two groups. The runs of this machine come from its journals, as before: its own records in the index are not used. To set up the view, see [see the runs of more than one host](../how-to/see-the-runs-of-more-than-one-host.md).
+The other hosts are each host that has a record in the [run index](run.md#the-run-index), and each host of the key `hosts` of [the configuration file](#the-configuration-file). A host that both name is read one time. The table has one more group for each other host, after the group of this machine, in the order of the names of the hosts, with a blank line between two groups. The runs of this machine come from its journals, as before: its own records in the index are not used, except a record whose run has no journal under the state root (see [the state directory outside the state root](#the-state-directory-outside-the-state-root)). To set up the view, see [see the runs of more than one host](../how-to/see-the-runs-of-more-than-one-host.md).
 
 The command reads each other host. For each host it runs `ssh -o BatchMode=yes -o ConnectTimeout=5 <host> delegate runs --local --json`, and `<host>` is the name of the host in the index or in `hosts`. So `ssh` must reach each host with no password, and `delegate` 1.22.0 or later must be on the `PATH` of the login shell of that host. The host needs no setting. The hosts are read at the same time, and the read of one host ends after 10 seconds at the latest. This is the only process that `delegate runs` starts. No command writes a record of a run to another host.
 
@@ -173,6 +173,14 @@ In `--timeline`, each lane of such a run is dim from the start of the run to the
 `--local` limits the view to this machine and reads no other host, and starts no `ssh`. `--json` always describes this machine only, reads no other host, and starts no `ssh`: this is the document that another host gives. With `--watch`, the command reads the other hosts at most each 30 seconds, and redraws with the last answers between two reads. The reads of `--watch` go on in the background: a redraw waits for them at most 0.3 seconds, so a slow or unreachable host does not stop the view. Until the first answer of a host comes, its row is `unreachable` with its last-known runs and `heard <duration> ago`, and the row under it says `no answer from <host> yet`. Until a new answer comes, the view shows the answer before. Without `--watch`, the command waits for each read, up to its time limit. Ctrl-C ends each `ssh` of a read at once, with and without `--watch`.
 
 [`delegate clean`](commands.md) forgets the record of each run that it cleans or abandons, so the other hosts list it no more.
+
+### The state directory outside the state root
+
+The file `<git common dir>/delegate/state-root` of a repository can name a state directory outside the state root of this machine: a run wrote the file while `DELEGATE_STATE_ROOT` named another root, and the variable is not set now. The runs of the repository then stay in that directory, because each journal holds the absolute paths of its state directory and of its [**worktrees**](../glossary.md#worktree). Do not move the directory.
+
+- At each start and each [**resume**](../glossary.md#resume) of a run in such a directory, the [**engine**](../glossary.md#engine) makes the symbolic link `<state root>/<name>-<key>` to it, when that path does not exist. `<name>-<key>` is the name of the default state directory of the repository (see [the state root of a host](run.md#the-state-root-of-a-host)). The command lists the runs through the link, one time each, with the name of the repository as before. `delegate status <run-id>` and `delegate watch <run-id>` outside the repository find them too.
+- When the path exists and is not that link, the engine makes no link, and the run goes on. `delegate run` prints the reason (see [the file `state-root`](run.md#the-file-state-root)).
+- A record of this machine in the run index whose run has no journal under the state root is a last-known row, as a run of an unreachable host is: dim, with the last-known `state` and `ended`, no ETA, no `slip`, no tokens, no trend and no `do`. Its `alert` is `not under the state root`, in `warn`. In `--timeline`, its lane has its `state` and this `alert`. A run that started before the link existed shows in this way until its next resume. A record that ended before the window is not listed. The row is out of each sum of the fleet lines, and the first line counts it in the total. `--local` lists it, and `--json` does not.
 
 ### The store of last answers
 

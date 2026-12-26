@@ -155,6 +155,7 @@ V5. No path (except `status`, `run` and errors), no None, no tool call, no cost.
 | W8.alert.fixup | fix-up {round}/{limit} | |
 | W8.alert.idle | ⚠ idle {duration} | |
 | W8.alert.heard | heard {duration} ago | |
+| W8.alert.notUnderRoot | not under the state root | a run of this machine that is listed from its record in the run index: its journal is not under the state root (#382) |
 | W8.slip | +{duration} | |
 | W8.do.watch | watch | delegate watch {run} |
 | W8.do.resume | resume | delegate run --resume {run} |

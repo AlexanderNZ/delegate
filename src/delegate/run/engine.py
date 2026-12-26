@@ -232,7 +232,7 @@ from .retry import (
 )
 from .state_location import (
     CRASH_FILE_PREFIX, JOURNAL_NAME, PAUSE_REQUEST_NAME, SCRATCH_DIRECTORY, VERIFIER_SCRATCH_PREFIX, VERIFY_COPY_NAME, VERIFY_SCRATCH_PREFIX,
-    StateLocation, locate_state, record_state_root,
+    StateLocation, link_state_directory, locate_state, record_state_root,
 )
 from .step_pause import Paused, pause_point
 from .time_limits import minutes_text, seconds
@@ -830,6 +830,7 @@ def run_workflow(
     check_start(run, location, resume=request)
     state_dir = run.state_dir
     record_state_root(location, state_dir)
+    link_state_directory(location, state_dir)  # so that `delegate runs` finds a state directory outside the state root (#382)
     try:
         with run_lock(state_dir, workflow.run_branch, run_id) as broken:
             try:

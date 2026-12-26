@@ -77,7 +77,9 @@ from ..run.plan_review import PlanReview
 from ..run.quality import quality_checks
 from ..run.retry import RetryHint, retry_hints
 from ..run.runs import LOG_NAME, RunsError, journal_of, locate, repository_of_run, run_id_of
-from ..run.state_location import StateLocation, StateRootError, locate_state, record_state_root, workflow_of_run
+from ..run.state_location import (
+    StateLink, StateLocation, StateRootError, link_state_directory, locate_state, record_state_root, state_link, workflow_of_run,
+)
 from ..run.user_config import UserConfigError, config_path
 from ..run.watch import EXIT_INTERRUPTED
 from ..run.workflow import Workflow, WorkflowError, load_workflow, plan_order, specialist_tier
@@ -240,6 +242,7 @@ def _detach(argv: list[str], run_id: str, repo: Path, resume: bool, vcs: GitVers
             state = location.state_directory(run_id)
             record_state_root(location, state)  # the command that prints the run id finds the run, before the run process starts
             run_dir = state / "runs" / run_id
+        _print_link_note(link_state_directory(location, run_dir.parents[1]))
     except (EngineError, RunsError) as error:
         print(f"delegate run: {error}", file=sys.stderr)
         return 1
@@ -255,6 +258,12 @@ def _detach(argv: list[str], run_id: str, repo: Path, resume: bool, vcs: GitVers
     print(f"run {run_id}")
     print(f"log {log}")
     return 0
+
+
+def _print_link_note(link: StateLink | None, *, dry_run: bool = False) -> None:
+    """Print the note of a state directory that comes from `state-root` and is outside the state root (#382), with its link. Print nothing with None."""
+    if link is not None:
+        print(f"delegate run: {link.note(dry_run=dry_run)}", file=sys.stderr)
 
 
 def _print_stack_changes(review: PlanReview) -> None:
@@ -524,13 +533,17 @@ def _dry_run(setup: _Setup) -> int:
     """`--dry-run`: print the plan, the state directory of the run, the quality check, the setup check and the check of the run index. Create nothing."""
     args, workflow = setup.args, setup.workflow
     state: Path | None = None
+    link: StateLink | None = None
     try:
-        state = (setup.location or locate_state(args.repo, setup.vcs)).state_directory()
+        location = setup.location or locate_state(args.repo, setup.vcs)
+        state = location.state_directory()
+        link = state_link(location, state)
     except StateRootError as error:
         print(f"delegate run: {error}", file=sys.stderr)
         return 1
     except EngineError:
         pass  # a dry run needs no repository, so a directory that is not a repository has no state directory to print
+    _print_link_note(link, dry_run=True)
     print(f"workflow {args.workflow}: mode {workflow.mode}, adapter {workflow.adapter}")
     print(f"base branch {workflow.base_branch}, run branch {workflow.run_branch}")
     if state is not None:
@@ -635,6 +648,8 @@ def _start(setup: _Setup, adapter: Adapter) -> int:
     started: list[str] = []
 
     def on_start(run_id: str, journal: Path) -> None:
+        # The engine made the link of the state directory before the start (#382). This call makes it only when the engine could not, and it gives the reason when there is no link.
+        _print_link_note(link_state_directory(setup.location or locate_state(args.repo, setup.vcs), journal.parents[2]))
         title.set(f"delegate run{SEPARATOR}{short_run_id(run_id)}")
         print("\n".join(_start_lines(run_id, journal)), flush=True)
         started.append(run_id)

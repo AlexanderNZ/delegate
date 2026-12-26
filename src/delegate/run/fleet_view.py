@@ -99,10 +99,11 @@ def _cells(row: RunRow, glyph: output.Glyphs, largest: int) -> list[str]:
     The ETA is a clock time, or `-` while the run runs and has no estimate; it is empty for a run that is paused,
     halted, stopped or ended. The ended count is dim for a run that ended. `trend` is dim, on the scale `largest`. `alert` is in `warn`, and `do` is plain.
     """
-    if row.unreachable:  # the last-known values, dim, and nothing that this machine cannot know (#317)
+    if row.unreachable:  # the last-known values, dim, and nothing that this machine cannot know (#317); for a run of this machine, the reason (#382)
         return [
             output.styled("plan", glyph.rail), output.styled("dim", row.repo), output.styled("dim", output.short_run_id(row.run_id)),
-            output.styled("dim", row.state), output.styled("dim", f"{row.tickets_ended}/{row.tickets_total}"), *[""] * 7,
+            output.styled("dim", row.state), output.styled("dim", f"{row.tickets_ended}/{row.tickets_total}"), *[""] * 5,
+            "" if row.last_known is None else output.styled("warn", row.last_known), "",
         ]
     eta = "" if row.state not in (RUNNING, PAUSING) else _clock(row.eta) if row.eta else "-"
     slip = "" if row.slip_seconds is None else output.styled("warn", slip_text(row.slip_seconds))
@@ -411,7 +412,7 @@ def _timeline(fleet: Fleet, width: int, glyph: output.Glyphs) -> list[str]:
     def cells_of(row: RunRow) -> list[str]:
         """The cells of the row, with `unreachable` and `heard <duration> ago` for the run of an unreachable host (C26, #317)."""
         found = _cells(row, glyph, 0)
-        if row.unreachable and row.heard is not None:
+        if row.unreachable and row.heard is not None and row.last_known is None:
             found[3], found[10] = output.styled("warn", UNREACHABLE), output.styled("warn", heard_text(row.heard, fleet.time))
         return found
 

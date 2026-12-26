@@ -36,7 +36,7 @@ from . import run_state
 from .errors import EngineError
 from .journal import JournalError, event_time, read_events, read_new_events
 from .lock import LOCK_SUFFIX, LockError, live_holder, live_holder_of_run
-from .state_location import JOURNAL_NAME, STATE_ROOT_VARIABLE, StateLocation, StateRootError, default_state_root, locate_state
+from .state_location import JOURNAL_NAME, StateLocation, StateRootError, locate_state, machine_state_root
 from ..ports.vcs import VersionControl
 
 # The name of the log file of a detached run, in the directory of the run.
@@ -242,18 +242,17 @@ def state_root() -> Path:
 
     Raise RunsError when `DELEGATE_STATE_ROOT` is not an absolute path.
     """
-    root = os.environ.get(STATE_ROOT_VARIABLE)
-    if not root:
-        return default_state_root()
-    if not Path(root).is_absolute():
-        raise RunsError(f"{STATE_ROOT_VARIABLE} is {root!r}, which is not an absolute path")
-    return Path(root)
+    try:
+        return machine_state_root()
+    except StateRootError as error:
+        raise RunsError(str(error)) from None
 
 
 def machine_states(root: Path) -> list[Path]:
     """Each state directory under the state root `root`, in the order of the names: one for each repository that has a directory `runs`.
 
-    The list is empty when `root` is not a directory.
+    An entry can be a symbolic link to a state directory outside the root (`state_location.StateLink`, #382): the list holds the path of the
+    link. The list is empty when `root` is not a directory.
     """
     return sorted(path for path in root.glob("*") if (path / "runs").is_dir()) if root.is_dir() else []
 

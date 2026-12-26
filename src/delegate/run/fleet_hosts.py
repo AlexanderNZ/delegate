@@ -40,7 +40,7 @@ OPEN_STATES: frozenset[str] = frozenset({RUNNING, PAUSING, PAUSED, HALTED, STOPP
 
 
 
-def _remote(record: RunRecord, now: datetime) -> RunRow | None:
+def remote_row(record: RunRecord, now: datetime) -> RunRow | None:
     """The row of the run that a record of the index describes, or None when the record is not listed (#317).
 
     The run is unreachable: its values are the last known. A run whose state is the result of a `run-end` ended when the record was written
@@ -250,7 +250,7 @@ def _last_known(name: str, records: Sequence[RunRecord], hosts: HostReads | None
                 for row in answered if row.ended is None or in_window(row.ended, now)
             ]
             return rows, heard
-    return [row for row in (_remote(record, now) for record in own) if row is not None], recorded
+    return [row for row in (remote_row(record, now) for record in own) if row is not None], recorded
 
 
 def other_hosts(

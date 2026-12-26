@@ -111,17 +111,48 @@ def test_a_record_of_a_run_that_ended_before_the_window_is_not_listed_and_one_in
     assert lines[1] == "runs  1 of 1 reachable  ████████░░░░░░░░ 50%  1/2 ended  ETA - · 1 with no ETA  12k new · 340k cache"
 
 
-def test_the_records_of_this_machine_in_the_index_are_not_used_and_its_runs_come_from_its_journals(machine, index, capsys):
-    """The index holds a record of a run of `laptop` that has no journal, and a record of the journal run with other numbers. Neither shows."""
+def test_a_record_of_this_machine_with_a_journal_is_not_used_and_its_run_comes_from_its_journal(machine, index, capsys):
+    """The index holds a record of the journal run with other numbers. The row has the numbers of the journal."""
     this_machine(machine)
     record(index, "laptop", "alpha", "aaaa", "running", 2, 2, 1, started=clock_time(13, 40))
-    record(index, "laptop", "ghost", "9999", "running", 5, 9, 1)
 
     code, out, err = runs(capsys)
 
     assert (code, err) == (0, "")
     assert [line.split() for line in out.splitlines() if line.startswith("│")] == [["│", "alpha", "aaaa", "running", "1/2", "-", "12k", "340k", "▇"]]
-    assert "ghost" not in out and "unreachable" not in out
+    assert "unreachable" not in out
+
+
+@pytest.mark.parametrize("flags", [(), ("--local",)], ids=["all-hosts", "local"])
+def test_a_record_of_this_machine_with_no_journal_under_the_state_root_is_a_last_known_row_with_the_alert(machine, index, capsys, flags):
+    """#382: the run of `ghost` keeps its journal in a state directory outside the state root. Its record shows as last-known: dim, with no ETA,
+    no tokens and no trend, out of the sums, and the alert `not under the state root` (copy deck W8.alert.notUnderRoot). An ended record of
+    `old` from before the window is not listed, as for another host."""
+    this_machine(machine)
+    record(index, "laptop", "ghost", "9999", "running", 5, 9, 1)
+    record(index, "laptop", "old", "8888", "built", 1, 1, 7 * 60, started=clock_time(6, 0))
+
+    code, out, err = runs(capsys, *flags)
+
+    assert (code, err) == (0, "")
+    lines = out.splitlines()
+    assert lines[1].startswith("runs  1 of 2 reachable  ████████░░░░░░░░ 50%  1/2 ended  ")
+    assert [line.split() for line in lines if line.startswith("│")] == [
+        ["│", "alpha", "aaaa", "running", "1/2", "-", "12k", "340k", "▇"],
+        ["│", "ghost", "9999", "running", "5/9", "not", "under", "the", "state", "root"],
+    ]
+    assert "8888" not in out and "unreachable" not in out
+
+
+def test_json_leaves_out_a_record_of_this_machine_with_no_journal_under_the_state_root(machine, index, capsys):
+    """The document describes the journals of this machine (#382): a last-known row from the index is not in it."""
+    this_machine(machine)
+    record(index, "laptop", "ghost", "9999", "running", 5, 9, 1)
+
+    code, out, err = runs(capsys, "--json")
+
+    assert (code, err) == (0, "")
+    assert [run["run_id"].rsplit("-", 1)[-1] for run in json.loads(out)["runs"]] == ["aaaa"]
 
 
 def test_local_limits_the_view_to_this_machine_and_reads_no_other_host(machine, index, capsys, monkeypatch):
@@ -231,6 +262,19 @@ def test_a_dry_run_of_delegate_clean_keeps_the_record(tmp_path, capsys, monkeypa
 
     assert code == 0
     assert [path.name for path in directory.iterdir()] == [f"{run_id}.json"]
+
+
+def test_the_timeline_lane_of_a_record_of_this_machine_with_no_journal_has_its_state_and_the_alert_not_under_the_state_root(machine, index, capsys):
+    """#382: the run is of this machine, so its lane says why it is last-known, not `unreachable` and `heard`."""
+    this_machine(machine)
+    record(index, "laptop", "ghost", "9999", "running", 5, 9, 1)
+
+    code, out, err = runs(capsys, "--timeline")
+
+    assert (code, err) == (0, "")
+    ghost = next(line for line in out.splitlines() if "ghost" in line)
+    assert ghost.split()[:3] == ["│", "ghost", "9999"]
+    assert ghost.split()[-7:] == ["5/9", "running", "not", "under", "the", "state", "root"]
 
 
 def test_the_timeline_has_a_dim_lane_for_the_run_of_an_unreachable_host_with_unreachable_and_heard(machine, index, capsys):

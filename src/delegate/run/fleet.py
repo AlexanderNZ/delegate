@@ -12,21 +12,26 @@ With the same `JournalReads` at each call, as `delegate runs --watch` does (#313
 not read each journal from the start. A journal that cannot be read is skipped, and `Fleet.unreadable` names it with the reason, as `delegate status` does.
 
 With a run index (#317, ADR 0008), `fleet_of` adds a group for each other host of the index, from the records of the index, and for each host of the key
-`hosts` of the configuration file (#323, `ViewSettings`). The runs of this machine come from its journals, and its records in the index are not used. A host that
+`hosts` of the configuration file (#323, `ViewSettings`). The runs of this machine come from its journals, and its records in the index are not used, except as below (#382). A host that
 is not read, or whose read fails, is `unreachable`, with its last-known runs (`fleet_hosts.other_hosts`). `--json` describes this machine only.
 
 The run index is always on (#323). With an index, `fleet_of` writes the record of each listed run of this machine that has no record, or an older one (`index.record_runs`).
+
+A record of this machine whose run has no journal in the state directories under the state root (#382) is a last-known row, as a run of an unreachable host
+is, with the alert `NOT_UNDER_ROOT`: its state directory is outside the state root, and no link names it there (`state_location.StateLink`). An ended
+record from before the window is not listed. The rows are also in `--local`, and not in `--json`, which holds the runs of the journals only.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..ports.index import RunIndex, RunRecord
 from . import domain, fleet_rules
-from .fleet_hosts import HostReads, other_hosts
+from .fleet_hosts import HostReads, other_hosts, remote_row
 from .fleet_model import Fleet, LostHost, RunRow, ViewSettings
 from .fleet_rules import in_window
 from .index import backfill
@@ -35,6 +40,10 @@ from .runs import RunsError, failed_starts, machine_scans
 from .state_location import repository_name
 from .status import snapshot_at, snapshot_of
 from .status_model import FAILED, PAUSING, RUNNING, ReaderOf, Snapshot
+
+
+# The alert of a run of this machine that is listed from its record in the run index (#382, copy deck W8.alert.notUnderRoot).
+NOT_UNDER_ROOT: str = "not under the state root"
 
 
 def built_times(events: Sequence[dict[str, object]]) -> list[datetime]:
@@ -158,8 +167,6 @@ def fleet_of(
                 rows.append(RunRow(start.run_id, repo, host, FAILED, start.changed, start.changed, 0, 0, None, None, None, failed_start=True))
     reads.keep_only(listed)
     etas.keep_only(listed)
-    working = sorted((row for row in rows if row.ended is None), key=lambda row: row.started, reverse=True)
-    ended = sorted((row for row in rows if row.ended is not None), key=lambda row: row.ended or row.started, reverse=True)
     view = ViewSettings() if view is None else view
     foreign: list[RunRow] = []
     names: list[str] = []
@@ -168,8 +175,21 @@ def fleet_of(
     records: list[RunRecord] = []
     if index is not None:
         records, problem = backfill(root, host, now, index, reads, scans, snapshots)
+        rows += _last_known_here(records, host, {journal.parent.name for journal in listed}, now)
+    working = sorted((row for row in rows if row.ended is None), key=lambda row: row.started, reverse=True)
+    ended = sorted((row for row in rows if row.ended is not None), key=lambda row: row.ended or row.started, reverse=True)
     if read_index:
         foreign, names, lost = other_hosts(records, host, now, hosts, view.hosts)
     return Fleet(
         host, now, tuple(working + ended + foreign), tuple(unreadable), view, 1 + len(names), problem, tuple(names), tuple(lost), read_index,
     )
+
+
+def _last_known_here(records: Sequence[RunRecord], host: str, journals: set[str], now: datetime) -> list[RunRow]:
+    """The last-known row of each record of this machine whose run has no journal in the scanned state directories (#382), with the alert `NOT_UNDER_ROOT`.
+
+    `journals` is the run id of each journal that the scan found, also of a run that is not listed. The rows are as the rows of an unreachable host (`fleet_hosts.remote_row`):
+    an ended record from before the window is not listed.
+    """
+    rows = (remote_row(record, now) for record in records if record.host == host and record.run_id not in journals)
+    return [replace(row, last_known=NOT_UNDER_ROOT) for row in rows if row is not None]

@@ -805,6 +805,12 @@ For each run, the engine writes the absolute path of its state directory to the 
 
 When the variable is set and the file names another directory, the command uses the variable. It prints one warning line on stderr that names both directories. The next `delegate run` with the variable writes its directory to the file.
 
+When the variable is not set, the file can name a directory outside the state root, for example a directory that a run made while the variable named another root. The runs of the repository then stay in that directory, because each journal holds the absolute paths of its state directory and of its worktrees. At each start and each resume of a run there, the engine makes the symbolic link `<state root>/<name>-<key>` to the directory, when that path does not exist, so that [`delegate runs`](runs.md#the-state-directory-outside-the-state-root) finds the runs. The journals stay where they are. When the path exists and is not that link, the engine makes no link and changes nothing, and the run goes on. `delegate clean` follows the link to the same runs: it cleans each run one time, and it removes no state directory. `delegate run`, `delegate run --detach` and `delegate run --dry-run` print one note on stderr:
+
+- With the link: `delegate run: the state directory <dir> comes from <git common dir>/delegate/state-root, and it is outside the state root <root>; the link <root>/<name>-<key> names it, so delegate runs finds its runs`.
+- In a dry run with no link yet: `...; the run makes the link <root>/<name>-<key> to it, so delegate runs finds its runs`. A dry run makes no link.
+- With no link: `...; no link to it is under the state root: <reason>; delegate runs shows its runs only from the run index`. The reason is `<root>/<name>-<key> exists and is not a link to it`, or the error of the link. To correct it, move or remove what is at that path, then resume or start a run.
+
 #### Runs in the git directory
 
 Before #200, the default state directory was `<git common dir>/delegate/`. A run that started there stays there. `status`, `watch`, `stop`, `pause`, `clean` and `run --resume` find it by its run id, also when the state directory of a new run is another directory. `delegate status` and `delegate watch` with no run id search both directories. When more than one run is active, the list of the runs shows the runs of both directories, newest first. `delegate clean --ended` also cleans the runs of both directories. A run branch that a run holds in one directory is in use for a new run in the other directory.

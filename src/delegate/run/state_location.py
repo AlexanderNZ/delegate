@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..ports.vcs import VcsError, VersionControl
@@ -87,6 +87,19 @@ def default_state_root() -> Path:
     if base and Path(base).is_absolute():
         return Path(base) / "delegate"
     return Path.home() / ".local" / "state" / "delegate"
+
+
+def machine_state_root() -> Path:
+    """The state root of this machine: `DELEGATE_STATE_ROOT`, or else the default root (`default_state_root`).
+
+    Raise StateRootError when `DELEGATE_STATE_ROOT` is not an absolute path.
+    """
+    root = os.environ.get(STATE_ROOT_VARIABLE)
+    if not root:
+        return default_state_root()
+    if not Path(root).is_absolute():
+        raise StateRootError(f"{STATE_ROOT_VARIABLE} is {root!r}, which is not an absolute path")
+    return Path(root)
 
 
 def _repository_directory(shared: Path, root: Path) -> Path:
@@ -216,6 +229,76 @@ def record_state_root(location: StateLocation, state_dir: Path) -> None:
         os.replace(private, path)
     except OSError as error:
         raise EngineError(f"the engine cannot write {path}: {error}") from None
+
+
+@dataclass(frozen=True)
+class StateLink:
+    """The symbolic link under the state root of this machine to a state directory outside it (#382).
+
+    `delegate runs` lists only the state directories under the state root (`runs.machine_states`). A repository whose file `state-root` names
+    a directory outside the root (written while `DELEGATE_STATE_ROOT` named another root) keeps its runs there, because each journal holds
+    absolute paths to its state directory and its worktrees. The link `path`, `<root>/<name>-<key>`, names the state directory `target`, so
+    that each listing finds the runs, and the name of the repository comes out as before. `in_place` is True when the link is there.
+    `blocked` is the reason that there is no link, or None: the path exists and is not a link to `target`, or the link cannot be made.
+    """
+
+    path: Path
+    target: Path
+    root: Path
+    source: Path
+    in_place: bool = False
+    blocked: str | None = None
+
+    def note(self, *, dry_run: bool = False) -> str:
+        """The note of `delegate run` on stderr: where the state directory comes from, and the link, or the reason that there is none.
+
+        With `dry_run`, a link that is not there yet is the link that the run makes.
+        """
+        said = f"the state directory {self.target} comes from {self.source}, and it is outside the state root {self.root}"
+        if self.in_place:
+            return f"{said}; the link {self.path} names it, so delegate runs finds its runs"
+        if self.blocked is None and dry_run:
+            return f"{said}; the run makes the link {self.path} to it, so delegate runs finds its runs"
+        reason = self.blocked or f"there is no link {self.path}"
+        return f"{said}; no link to it is under the state root: {reason}; delegate runs shows its runs only from the run index"
+
+
+def state_link(location: StateLocation, state_dir: Path) -> StateLink | None:
+    """The link that the state directory `state_dir` needs under the state root of this machine (`StateLink`), as it is on the disk now.
+
+    None when the state root holds `state_dir` already, or when `state_dir` is `<git common dir>/delegate`, where the runs of the versions
+    before #200 are. The lookup writes nothing. Raise StateRootError when `DELEGATE_STATE_ROOT` is not an absolute path.
+    """
+    root = machine_state_root()
+    if state_dir == location.shared / "delegate" or state_dir.parent.resolve() == root.resolve():
+        return None
+    path = _repository_directory(location.shared, root)
+    link = StateLink(path, state_dir, root, location.shared / "delegate" / STATE_ROOT_FILE)
+    if path.is_symlink() and path.resolve() == state_dir.resolve():
+        return replace(link, in_place=True)
+    if path.is_symlink() or path.exists():
+        return replace(link, blocked=f"{path} exists and is not a link to it")
+    return link
+
+
+def link_state_directory(location: StateLocation, state_dir: Path) -> StateLink | None:
+    """Make the link that `state_link` gives, when it is not there and nothing else has its path. Return the link, or None when none is necessary.
+
+    A run calls this where it records its state directory (`record_state_root`), at its start and at each resume. A path that exists and is not
+    the link stays as it is, and a link that cannot be made is the `blocked` reason of the result: the run goes on in both cases. The journals
+    stay where they are.
+    """
+    link = state_link(location, state_dir)
+    if link is None or link.in_place or link.blocked is not None:
+        return link
+    try:
+        link.root.mkdir(parents=True, exist_ok=True)
+        os.symlink(state_dir, link.path, target_is_directory=True)
+    except FileExistsError:
+        return state_link(location, state_dir)  # another process made the path first
+    except OSError as error:
+        return replace(link, blocked=f"the link {link.path} cannot be made: {error}")
+    return replace(link, in_place=True)
 
 
 def workflow_of_run(repo: Path, run_id: str, vcs: VersionControl, *, location: StateLocation | None = None) -> Path:
